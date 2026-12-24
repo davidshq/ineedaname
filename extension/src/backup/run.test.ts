@@ -67,6 +67,18 @@ describe('when automatic backups run', () => {
     expect(await runner.runIfDue()).toMatchObject({ ok: true });
   });
 
+  it('runs when the last backup is dated in the future, because the clock was wrong then', async () => {
+    const today = now;
+    now += 400 * DAY;
+    await change();
+    expect(await runner.runIfDue()).toMatchObject({ ok: true });
+    now = today;
+    await change();
+    expect(await runner.runIfDue()).toMatchObject({ ok: true });
+    await change();
+    expect(await runner.runIfDue()).toBeNull();
+  });
+
   it('does not run when turned off', async () => {
     await library.updateSettings({ autoBackup: false });
     await change();

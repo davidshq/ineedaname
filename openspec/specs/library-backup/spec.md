@@ -35,6 +35,10 @@ When automatic backup is on, the system SHALL create a backup once a day if the 
 - **WHEN** the browser starts after a backup was due
 - **THEN** the backup is created shortly after
 
+#### Scenario: Clock was wrong at the last backup
+- **WHEN** the library changed and the last backup is dated in the future
+- **THEN** a backup is created without waiting for that date
+
 ### Requirement: Predictable location
 Backups SHALL be saved in one named folder inside the browser's download folder, so that a cloud storage tool can be pointed at it.
 

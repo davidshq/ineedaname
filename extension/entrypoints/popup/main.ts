@@ -50,8 +50,7 @@ async function showForm(initial: EnteredFields, saved: PageRecord | null, tabId:
     form.addressProblem(null);
     problem.textContent = '';
     try {
-      const values = await form.read();
-      const key = saved ? await library.editPage(saved.key, values) : await library.savePage(values);
+      const key = saved ? await library.editPage(saved.key, await form.changes()) : await library.savePage(await form.read());
       await announceChange(saved ? [saved.key, key] : [key]);
       if (closeTab && tabId !== undefined) await browser.tabs.remove(tabId);
       if (closeTab) window.close();

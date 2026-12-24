@@ -260,6 +260,20 @@ describe('imports and restores', () => {
     expect(compareStamps((await page(ahead.key)).stamps.title, ahead.stamps.title)).toBe(1);
   });
 
+  it('restores a backup made while the clock was years ahead, and later changes still count as newer', async () => {
+    const data = makeLibrary(3);
+    const ahead = data.pages[0];
+    if (!ahead) throw new Error('empty');
+    ahead.stamps.title = formatStamp(now + 2 * 365 * 24 * 3600 * 1000, 7, 'other');
+    await library.replaceAll(data, await library.changeCounter());
+    expect((await page(ahead.key)).stamps.title).toBe(ahead.stamps.title);
+    for (const title of ['later', 'later still']) {
+      const before = (await page(ahead.key)).stamps.title;
+      await library.editPage(ahead.key, { title });
+      expect(compareStamps((await page(ahead.key)).stamps.title, before)).toBe(1);
+    }
+  });
+
   it('refuses to replace a library that changed since it was looked at', async () => {
     const basedOn = await library.changeCounter();
     const key = await library.savePage(FIELDS);

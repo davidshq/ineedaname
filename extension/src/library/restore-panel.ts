@@ -38,6 +38,7 @@ export function restorePanel(library: Library, onDone: () => void) {
   /** `basedOn` is the change counter when the user was asked, so a page saved since then is never lost. */
   async function run(backup: OpenedBackup, isEmpty: boolean, basedOn: number) {
     panel.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    file.disabled = true;
     problem.textContent = '';
     try {
       if (!isEmpty) {
@@ -63,6 +64,8 @@ export function restorePanel(library: Library, onDone: () => void) {
       problem.textContent = error instanceof LibraryChangedError
         ? 'Nothing was restored, because your library changed after you chose the backup. Choose the file again.'
         : `${explain(error, 'restoring')} Your library is as it was before.`;
+    } finally {
+      file.disabled = false;
     }
   }
 
@@ -72,11 +75,13 @@ export function restorePanel(library: Library, onDone: () => void) {
     problem.textContent = '';
     panel.hidden = true;
     status.textContent = 'Checking the backup...';
+    // One file at a time, or a slow one could replace the question about a file chosen after it.
+    file.disabled = true;
     openBackup(chosen).then(ask).catch((error: unknown) => {
       reset();
       status.textContent = '';
       problem.textContent = `${explain(error, 'checking the backup')} Your library was not changed.`;
-    });
+    }).finally(() => { file.disabled = false; });
   });
 
   return el('div', {}, el('div', { class: 'field' }, el('label', { for: file.id }, 'Backup file to restore'), file), status, problem, panel);

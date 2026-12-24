@@ -1,4 +1,4 @@
-import type { Library } from '../store/library';
+import { same, type Library } from '../store/library';
 import type { CollectionRecord, EnteredFields } from '../store/types';
 import { el, newId } from './dom';
 import { tokenField } from './token-field';
@@ -7,6 +7,8 @@ export interface PageForm {
   node: HTMLElement;
   /** What was entered. Creates any new collection that was named. */
   read(): Promise<EnteredFields>;
+  /** Only what the user changed, so that changes made elsewhere while the form was open are kept. */
+  changes(): Promise<Partial<EnteredFields>>;
   /** Shows a problem with the address beside its field. */
   addressProblem(message: string | null): void;
 }
@@ -34,16 +36,31 @@ export async function pageForm(library: Library, initial: EnteredFields): Promis
     allowNew: true,
   });
 
+  /** Collections by name. */
+  const entered = () => ({
+    title: title.value, url: url.value, description: description.value, tags: tags.values(), collections: inCollections.values(), private: isPrivate.checked,
+  });
+  const atStart = entered();
+  const idsOf = async (names: string[]) => {
+    const ids: string[] = [];
+    for (const name of names) ids.push(await library.createCollection(name));
+    return ids;
+  };
+
   return {
     node: el('div', { class: 'page-form' },
       field('Title', title), field('URL', url, problem), tags.node, inCollections.node, field('Description', description),
       el('label', { class: 'check' }, isPrivate, 'Private')),
     async read() {
-      const ids: string[] = [];
-      for (const name of inCollections.values()) ids.push(await library.createCollection(name));
-      return {
-        title: title.value, url: url.value, description: description.value, tags: tags.values(), collections: ids, private: isPrivate.checked,
-      };
+      const now = entered();
+      return { ...now, collections: await idsOf(now.collections) };
+    },
+    async changes() {
+      const now = entered();
+      const { collections: names, ...changed }: Partial<typeof now> = Object.fromEntries(
+        Object.entries(now).filter(([field, value]) => !same(value, atStart[field as keyof typeof now])),
+      );
+      return names ? { ...changed, collections: await idsOf(names) } : changed;
     },
     addressProblem(message) {
       problem.textContent = message ?? '';

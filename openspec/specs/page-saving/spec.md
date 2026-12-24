@@ -31,6 +31,10 @@ The system SHALL show the saved details, instead of a new form, when the current
 - **WHEN** the user opens the popup on a saved page
 - **THEN** it shows the saved details and the date saved
 
+#### Scenario: Changed elsewhere meanwhile
+- **WHEN** other details of the page change while its edit form is open, and the user then saves the form
+- **THEN** only the details that the user changed in the form are saved, and the other changes are kept
+
 #### Scenario: Delete
 - **WHEN** the user deletes the page and confirms
 - **THEN** the page leaves the library

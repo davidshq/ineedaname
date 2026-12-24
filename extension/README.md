@@ -78,8 +78,9 @@ refuses newer backups.
 | `npm run e2e` | Builds, then runs the browser tests in throwaway profiles |
 | `npm run dev` | Runs in a separate browser and reloads on change |
 
-`npm run build` and `npm run e2e` write to `.output/chrome-mv3`. If your own browser loads the extension from there,
+`npm run build` writes to `.output/chrome-mv3`. If your own browser loads the extension from there,
 it picks up the new build the next time it starts or reloads. Back up first, or build in a copy of this folder.
+`npm run e2e` builds into `.output/chrome-mv3-e2e` instead, so it never touches that build.
 
 Browser tests need Playwright's Chromium: `npx --no-install playwright install chromium`.
 

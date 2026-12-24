@@ -66,6 +66,7 @@ export function importPanel(library: Library, onDone: () => void) {
 
   async function run(source: ImportFile, plan: ImportPlan) {
     panel.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    file.disabled = true;
     status.textContent = 'Importing...';
     try {
       await library.applyImport(plan);
@@ -88,6 +89,8 @@ export function importPanel(library: Library, onDone: () => void) {
       }
       panel.querySelectorAll('button').forEach((b) => (b.disabled = false));
       problem.textContent = `${explain(error, 'importing')} Your library is as it was before.`;
+    } finally {
+      file.disabled = false;
     }
   }
 
@@ -97,6 +100,8 @@ export function importPanel(library: Library, onDone: () => void) {
     problem.textContent = '';
     panel.hidden = true;
     status.textContent = `Reading ${chosen.name}...`;
+    // One file at a time, or a slow one could replace the preview of a file chosen after it.
+    file.disabled = true;
     readImportFile(chosen)
       .then((source) => {
         if (!source.entries.length) throw new UserError('There are no bookmarks in that file.');
@@ -106,7 +111,8 @@ export function importPanel(library: Library, onDone: () => void) {
         reset();
         status.textContent = '';
         problem.textContent = explain(error, 'reading the file');
-      });
+      })
+      .finally(() => { file.disabled = false; });
   });
 
   return el('div', {},

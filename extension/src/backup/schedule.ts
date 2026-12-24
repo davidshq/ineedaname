@@ -7,7 +7,10 @@ export const WARN_AFTER = 3 * DAY;
 /** Whether an automatic backup should run now. Checked hourly and when the browser starts. */
 export function isBackupDue(o: { autoBackup: boolean; status: BackupStatus; change: number; now: number }): boolean {
   if (!o.autoBackup || o.change === o.status.lastSuccessChange) return false;
-  return o.status.lastSuccessAt === null || o.now - o.status.lastSuccessAt >= DAY;
+  if (o.status.lastSuccessAt === null) return true;
+  const age = o.now - o.status.lastSuccessAt;
+  // A last backup in the future means the clock was wrong then, so its real age is unknown.
+  return age < 0 || age >= DAY;
 }
 
 export type BackupWarning = { kind: 'failed'; reason: string } | { kind: 'overdue'; since: number };

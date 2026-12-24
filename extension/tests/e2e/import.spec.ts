@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { toBookmarksHtml } from '../../src/backup/bookmarks-html';
 import { makeLibrary } from '../support/generate';
-import { expect, open, savePage, test } from './fixtures';
+import { expect, holdFiles, open, savePage, test } from './fixtures';
 
 const choose = (page: Page, name: string, text: string) =>
   page.getByLabel('File to import').setInputFiles({ name, mimeType: 'text/html', buffer: Buffer.from(text) });
@@ -75,10 +75,32 @@ test('closing the page partway through leaves the library as it was', async ({ c
   await expect(library.getByText('1 item', { exact: true })).toBeVisible();
 });
 
+test('takes no second file while the first is being read', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  const release = await holdFiles(page);
+  await choose(page, 'b.html', bookmarks(3));
+  await expect(page.getByText('Reading b.html...')).toBeVisible();
+  await expect(page.getByLabel('File to import')).toBeDisabled();
+  await release();
+  await expect(page.getByText('3 new pages')).toBeVisible();
+  await expect(page.getByLabel('File to import')).toBeEnabled();
+});
+
+test('takes no other file until the import has finished', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  await choose(page, 'b.html', bookmarks(20_000));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Importing...')).toBeVisible();
+  await expect(page.getByLabel('File to import')).toBeDisabled();
+  await expect(page.getByText('Added 20,000 pages')).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByLabel('File to import')).toBeEnabled();
+});
+
 test('refuses other files and says what it accepts', async ({ context }) => {
   const page = await open(context, 'options.html');
   await choose(page, 'notes.html', '<p>hello</p>');
   await expect(page.getByRole('alert').filter({ hasText: 'Choose a bookmark file' })).toBeVisible();
+  await expect(page.getByLabel('File to import')).toBeEnabled();
 });
 
 test('settings take effect, and bookmarks export to a file', async ({ context, profile }) => {

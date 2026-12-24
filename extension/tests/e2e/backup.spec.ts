@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { openBackup, writeBackup } from '../../src/backup/format';
 import type { Snapshot } from '../../src/store/types';
 import { makeLibrary } from '../support/generate';
-import { backupFiles, expect, open, restore, savePage, test, url } from './fixtures';
+import { backupFiles, expect, holdFiles, open, restore, savePage, test, url } from './fixtures';
 
 const read = async (file: string) => (await openBackup(new Blob([fs.readFileSync(file)]))).data;
 const byId = (data: Snapshot) => ({
@@ -45,6 +45,34 @@ test('restoring over a library backs it up first', async ({ context, profile }) 
   expect((await read(safety ?? '')).pages.map((p) => p.key)).toEqual(['example.com/mine']);
   const library = await open(context, 'library.html');
   await expect(library.getByText('5 items')).toBeVisible();
+});
+
+test('takes no second backup while the first is being checked, and another after a bad one', async ({ context }) => {
+  const options = await open(context, 'options.html');
+  const field = options.getByLabel('Backup file to restore');
+  const release = await holdFiles(options);
+  await field.setInputFiles({ name: 'bad.gz', mimeType: 'application/gzip', buffer: Buffer.from('not a backup') });
+  await expect(options.getByText('Checking the backup...')).toBeVisible();
+  await expect(field).toBeDisabled();
+  await release();
+  await expect(options.getByRole('alert').filter({ hasText: 'Your library was not changed.' })).toBeVisible();
+  await expect(field).toBeEnabled();
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
+  await field.setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await expect(options.getByText(/^It holds 5 pages/)).toBeVisible();
+  await expect(field).toBeEnabled();
+});
+
+test('takes no other backup until the restore has finished', async ({ context }) => {
+  await savePage(context, 'https://example.com/mine');
+  const options = await open(context, 'options.html');
+  const field = options.getByLabel('Backup file to restore');
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(20_000), Date.now())).arrayBuffer());
+  await field.setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await options.getByRole('button', { name: 'Back up and replace my library' }).click();
+  await expect(field).toBeDisabled();
+  await expect(options.getByText(/^Restored 20,000 pages/)).toBeVisible({ timeout: 40_000 });
+  await expect(field).toBeEnabled();
 });
 
 test('a page saved while the restore question is open is not lost', async ({ context }) => {

@@ -93,7 +93,7 @@ export function detailsPane(o: {
       el('h2', {}, 'Edit details'), form.node, problem,
       el('div', { class: 'row' },
         button('Save changes', () => void act(problem, 'saving your changes', async () => {
-          const key = await o.library.editPage(page.key, await form.read());
+          const key = await o.library.editPage(page.key, await form.changes());
           return { keys: [page.key, key], show: key };
         }), 'primary'),
         button('Cancel', () => show(item))),

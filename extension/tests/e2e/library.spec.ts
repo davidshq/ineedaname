@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { makeLibrary } from '../support/generate';
-import { expect, open, restore, savePage, test, url } from './fixtures';
+import { expect, open, openPopup, restore, savePage, test, url } from './fixtures';
 
 const items = (page: Page) => page.getByRole('listbox', { name: 'Saved items' }).getByRole('option');
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search your library' });
@@ -215,6 +215,34 @@ test('a page saved elsewhere appears, and an open edit form is left alone', asyn
   await savePage(context, 'https://example.com/b');
   await expect(items(page)).toHaveCount(2);
   await expect(page.getByLabel('Title')).toHaveValue('Half typed');
+});
+
+test('saving an edit form keeps what was changed elsewhere while it was open', async ({ context }) => {
+  const address = 'https://example.com/a';
+  await savePage(context, address);
+  const library = await open(context, 'library.html');
+  await items(library).first().click();
+  await library.getByRole('button', { name: 'Edit' }).click();
+  const [stale, other] = [(await openPopup(context, address)).popup, (await openPopup(context, address)).popup];
+  for (const popup of [stale, other]) await popup.getByRole('button', { name: 'Edit details' }).click();
+
+  await other.getByRole('combobox', { name: 'Tags' }).fill('bread');
+  await other.getByRole('combobox', { name: 'Collections' }).fill('To cook');
+  await other.getByRole('button', { name: 'Save changes' }).click();
+  await expect(other.getByRole('status')).toContainText('Saved.');
+
+  const details = library.getByRole('complementary');
+  await details.getByLabel('Title').fill('Renamed');
+  await details.getByRole('button', { name: 'Save changes' }).click();
+  await expect(details.getByRole('heading', { name: 'Renamed' })).toBeVisible();
+  await expect(details.getByText('bread', { exact: true })).toBeVisible();
+  await expect(details.getByText('In To cook')).toBeVisible();
+
+  await stale.getByLabel('Description').fill('Why I kept it');
+  await stale.getByRole('button', { name: 'Save changes' }).click();
+  await expect(stale.getByRole('heading', { name: 'Renamed' })).toBeVisible();
+  for (const text of ['bread', 'Why I kept it']) await expect(stale.getByText(text, { exact: true })).toBeVisible();
+  await expect(stale.getByText(/ in To cook\. Private\./)).toBeVisible();
 });
 
 test('warns after three days of changes without a backup', async ({ context }) => {

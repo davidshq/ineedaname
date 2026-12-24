@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import { UserError } from '../errors';
 import { normalizeUrl } from '../url/normalize';
-import { maxStamp, newDeviceId, nextStamp, receiveStamp, type Stamp } from './hlc';
+import { maxStamp, newDeviceId, nextStamp, type Stamp } from './hlc';
 import { cleanName, cleanTags } from './names';
 import { isInside } from './tree';
 import {
@@ -418,11 +418,9 @@ export class Library {
       await this.collections.bulkPut(next.collections);
       await this.writeMeta('tagCounts', counts);
       await this.writeMeta('settings', next.settings);
-      // Changes made from now on must count as newer than anything restored.
-      if (latest !== undefined) {
-        const last = await this.readMeta<Stamp | null>('lastStamp', null);
-        await this.writeMeta('lastStamp', receiveStamp(last, latest, this.now(), await this.deviceId()));
-      }
+      // Changes made from now on must count as newer than anything restored. Unlike receiveStamp, this takes
+      // stamps from any time: the user's own backup may have been made while the clock was years ahead.
+      await this.writeMeta('lastStamp', maxStamp(await this.readMeta<Stamp | null>('lastStamp', null), latest));
     });
   }
 

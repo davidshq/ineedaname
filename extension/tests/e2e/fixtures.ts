@@ -5,7 +5,8 @@ import path from 'node:path';
 import { writeBackup } from '../../src/backup/format';
 import type { Snapshot } from '../../src/store/types';
 
-export const BUILD = path.resolve(import.meta.dirname, '../../.output/chrome-mv3');
+/** A folder of its own, as the user's browser may load the extension from .output/chrome-mv3. */
+export const BUILD = path.resolve(import.meta.dirname, '../../.output/chrome-mv3-e2e');
 /** Fixed by the public key in wxt.config.ts. If this changes, existing libraries are left behind. */
 export const EXTENSION_ID = 'kobigbhkonbkhfjnnejndncnanaclofc';
 export const url = (page: string) => `chrome-extension://${EXTENSION_ID}/${page}`;
@@ -15,20 +16,24 @@ export interface Profile {
   downloads: string;
 }
 
-/** A new, empty browser profile that saves downloads to its own folder. */
+/** A new, empty browser profile. */
 export function newProfile(): Profile {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ineedaname-e2e-'));
-  const downloads = path.join(dir, 'downloads');
-  fs.mkdirSync(downloads);
-  fs.mkdirSync(path.join(dir, 'Default'));
-  fs.writeFileSync(
-    path.join(dir, 'Default', 'Preferences'),
-    JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false } }),
-  );
-  return { dir, downloads };
+  return { dir, downloads: path.join(dir, 'downloads') };
+}
+
+/** Without this, Chrome saves to the real download folder of whoever runs the tests. */
+function keepDownloadsInside({ dir, downloads }: Profile) {
+  fs.mkdirSync(downloads, { recursive: true });
+  const file = path.join(dir, 'Default', 'Preferences');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const known = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { download?: object }) : {};
+  const download = { ...known.download, default_directory: downloads, prompt_for_download: false };
+  fs.writeFileSync(file, JSON.stringify({ ...known, download }));
 }
 
 export async function launch(profile: Profile, build = BUILD): Promise<BrowserContext> {
+  keepDownloadsInside(profile);
   const context = await chromium.launchPersistentContext(profile.dir, {
     channel: 'chromium',
     headless: true,
@@ -117,6 +122,17 @@ export async function restore(context: BrowserContext, data: Snapshot): Promise<
   await options.getByRole('button', { name: 'Restore', exact: true }).click();
   await expect(options.getByText(/^Restored /)).toBeVisible({ timeout: 40_000 });
   return options;
+}
+
+/** Makes the page wait before reading any chosen file, until the returned function is called. */
+export async function holdFiles(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate(() => {
+    const released = new Promise((done) => addEventListener('release-files', done, { once: true }));
+    const { text, arrayBuffer } = Blob.prototype;
+    Blob.prototype.text = async function () { await released; return text.call(this); };
+    Blob.prototype.arrayBuffer = async function () { await released; return arrayBuffer.call(this); };
+  });
+  return () => page.evaluate(() => { dispatchEvent(new Event('release-files')); });
 }
 
 export function backupFiles(profile: Profile): string[] {
