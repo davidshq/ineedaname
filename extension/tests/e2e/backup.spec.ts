@@ -1,0 +1,102 @@
+import fs from 'node:fs';
+import { openBackup, writeBackup } from '../../src/backup/format';
+import type { Snapshot } from '../../src/store/types';
+import { makeLibrary } from '../support/generate';
+import { backupFiles, expect, open, restore, savePage, test, url } from './fixtures';
+
+const read = async (file: string) => (await openBackup(new Blob([fs.readFileSync(file)]))).data;
+const byId = (data: Snapshot) => ({
+  ...data,
+  pages: [...data.pages].sort((a, b) => (a.key < b.key ? -1 : 1)),
+  annotations: [...data.annotations].sort((a, b) => (a.id < b.id ? -1 : 1)),
+});
+
+test('Back up now writes a complete file to the backup folder', async ({ context, profile }) => {
+  await savePage(context, 'https://example.com/a');
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('No backup yet.')).toBeVisible();
+  await library.getByRole('button', { name: 'Back up now' }).click();
+  await expect(library.getByText(/^Last backup: /)).toBeVisible();
+  const files = backupFiles(profile);
+  expect(files).toHaveLength(1);
+  expect((await read(files[0] ?? '')).pages.map((p) => p.key)).toEqual(['example.com/a']);
+});
+
+test('a full-size library restores into an empty profile unchanged', async ({ context, profile }) => {
+  test.setTimeout(120_000);
+  const data = makeLibrary(60_000, 15_000);
+  const options = await restore(context, data);
+  await options.getByRole('button', { name: 'Back up now' }).click();
+  await expect(options.getByText(/^Last backup: /)).toBeVisible({ timeout: 40_000 });
+  const again = await read(backupFiles(profile)[0] ?? '');
+  // Not toEqual on the whole: a failure would print 60,000 records.
+  expect(JSON.stringify(byId(again)) === JSON.stringify(byId(data))).toBe(true);
+});
+
+test('restoring over a library backs it up first', async ({ context, profile }) => {
+  await savePage(context, 'https://example.com/mine');
+  const options = await open(context, 'options.html');
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
+  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await options.getByRole('button', { name: 'Back up and replace my library' }).click();
+  await expect(options.getByText(/^Restored 5 pages/)).toBeVisible();
+  const [safety] = backupFiles(profile);
+  expect(safety).toContain('before-restore');
+  expect((await read(safety ?? '')).pages.map((p) => p.key)).toEqual(['example.com/mine']);
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('5 items')).toBeVisible();
+});
+
+test('a page saved while the restore question is open is not lost', async ({ context }) => {
+  const options = await open(context, 'options.html');
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
+  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await expect(options.getByRole('button', { name: 'Restore', exact: true })).toBeVisible();
+  await savePage(context, 'https://example.com/mine');
+  await options.bringToFront();
+  await options.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(options.getByText(/^Nothing was restored, because your library changed/)).toBeVisible();
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('1 item', { exact: true })).toBeVisible();
+});
+
+test('a failed safety backup stops the restore, and the library page warns', async ({ context, profile }) => {
+  await savePage(context, 'https://example.com/mine');
+  fs.writeFileSync(`${profile.downloads}/ineedaname-backups`, 'a file where the folder should be');
+  const options = await open(context, 'options.html');
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
+  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await options.getByRole('button', { name: 'Back up and replace my library' }).click();
+  await expect(options.getByText(/^Nothing was restored/)).toBeVisible();
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('1 item', { exact: true })).toBeVisible();
+  await expect(library.getByRole('alert').filter({ hasText: "The last backup didn't work" })).toBeVisible();
+  fs.rmSync(`${profile.downloads}/ineedaname-backups`);
+  await library.getByRole('button', { name: 'Try a backup now' }).click();
+  await expect(library.getByText(/^Last backup: /)).toBeVisible();
+  await expect(library.getByText("The last backup didn't work")).toBeHidden();
+});
+
+test('a restore that fails partway leaves a full-size library as it was', async ({ context, profile }) => {
+  test.setTimeout(150_000);
+  const data = makeLibrary(60_000);
+  await restore(context, data);
+  const options = await context.newPage();
+  await options.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    let calls = 0;
+    IDBObjectStore.prototype.put = function (...args: [unknown, IDBValidKey?]) {
+      if (this.name === 'pages' && ++calls > 30_000) throw new DOMException('No space', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+  await options.goto(url('options.html'));
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(40_000, 0, 99), Date.now())).arrayBuffer());
+  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await options.getByRole('button', { name: 'Back up and replace my library' }).click();
+  await expect(options.getByText(/Your library is as it was before/)).toBeVisible({ timeout: 60_000 });
+  await options.getByRole('button', { name: 'Back up now' }).click();
+  await expect.poll(() => backupFiles(profile).filter((f) => f.includes('manual')).length, { timeout: 40_000 }).toBe(1);
+  const after = await read(backupFiles(profile).find((f) => f.includes('manual')) ?? '');
+  expect(JSON.stringify(byId(after).pages) === JSON.stringify(byId(data).pages)).toBe(true);
+});

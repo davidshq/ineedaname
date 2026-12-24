@@ -1,0 +1,9 @@
+# Canonical OpenSpec skills live in .agents/skills.
+# Claude and Grok get local copies/symlinks of the same skills.
+.claude/skills/openspec
+.claude/skills/openspec-*
+.grok/skills/openspec
+.grok/skills/openspec-*
+
+# Private exports used as import test data. raw/ may hold sign-in tokens. Never commit.
+/imports/

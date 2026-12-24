@@ -1,0 +1,284 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { makeLibrary } from '../../tests/support/generate';
+import { AlreadySavedError, CannotSaveError, Library, LibraryChangedError, type ImportChanges } from './library';
+import Dexie from 'dexie';
+import { compareStamps, formatStamp } from './hlc';
+import type { PageRecord } from './types';
+import { blankPageDetails } from './upgrade';
+
+const FIELDS = { url: 'https://example.com/a', title: 'A', description: '', tags: ['one'], collections: [], private: true };
+let n = 0;
+let now = 1_800_000_000_000;
+let library: Library;
+
+beforeEach(() => {
+  library = new Library(`test-${n++}`, () => now);
+});
+
+async function page(key: string): Promise<PageRecord> {
+  const found = await library.getPage(key);
+  if (!found) throw new Error(`no page ${key}`);
+  return found;
+}
+
+describe('saving', () => {
+  it('puts a new page in the inbox with its details', async () => {
+    const key = await library.savePage(FIELDS);
+    expect(await page(key)).toMatchObject({ ...FIELDS, key: 'example.com/a', inbox: 1, savedAt: now });
+  });
+
+  it('refuses to save the same page twice', async () => {
+    await library.savePage(FIELDS);
+    await expect(library.savePage({ ...FIELDS, url: 'http://www.example.com/a/', title: 'B' })).rejects.toThrow(AlreadySavedError);
+    expect((await page('example.com/a')).title).toBe('A');
+  });
+
+  it('refuses addresses that cannot be saved', async () => {
+    await expect(library.savePage({ ...FIELDS, url: 'chrome://settings' })).rejects.toThrow(CannotSaveError);
+  });
+
+  it('can save a page again after it was deleted', async () => {
+    const key = await library.savePage(FIELDS);
+    await library.deletePage(key);
+    await library.savePage({ ...FIELDS, title: 'Again' });
+    expect((await page(key)).title).toBe('Again');
+  });
+});
+
+describe('editing', () => {
+  it('stamps only the fields that changed', async () => {
+    const key = await library.savePage(FIELDS);
+    const before = await page(key);
+    await library.editPage(key, { title: 'New', tags: ['one'] });
+    const after = await page(key);
+    expect(after.title).toBe('New');
+    expect(compareStamps(after.stamps.title, before.stamps.title)).toBe(1);
+    expect({ ...after.stamps, title: '' }).toEqual({ ...before.stamps, title: '' });
+  });
+
+  it('does not count an edit that changes nothing', async () => {
+    const key = await library.savePage(FIELDS);
+    const count = await library.changeCounter();
+    await library.editPage(key, { title: ' A ', tags: ['one'] });
+    expect(await library.changeCounter()).toBe(count);
+  });
+
+  it('moves a page and its highlights to a new address', async () => {
+    const data = makeLibrary(1, 3);
+    await library.replaceAll(data, await library.changeCounter());
+    const old = data.pages[0]?.key ?? '';
+    const moved = await library.editPage(old, { url: 'https://example.com/moved' });
+    expect(moved).toBe('example.com/moved');
+    expect(await library.getPage(old)).toBeUndefined();
+    expect(await library.annotationsFor(moved)).toHaveLength(3);
+  });
+
+  it('will not move a page onto another one', async () => {
+    const a = await library.savePage(FIELDS);
+    await library.savePage({ ...FIELDS, url: 'https://example.com/b' });
+    await expect(library.editPage(a, { url: 'https://example.com/b' })).rejects.toThrow(AlreadySavedError);
+    expect((await library.load()).pages).toHaveLength(2);
+  });
+});
+
+describe('deleting', () => {
+  it('leaves deletion records without the content', async () => {
+    const data = makeLibrary(1, 2);
+    await library.replaceAll(data, await library.changeCounter());
+    await library.deletePage(data.pages[0]?.key ?? '');
+    expect(await library.load()).toMatchObject({ pages: [], annotations: [] });
+    const all = await library.snapshot();
+    expect(all.pages[0]).toMatchObject({ title: '', url: '', deleted: expect.any(String) });
+    expect(all.annotations).toHaveLength(2);
+    expect(all.annotations.every((a) => a.deleted !== null && a.quote === '' && a.original === null)).toBe(true);
+  });
+});
+
+describe('tags', () => {
+  it('counts use through saves, edits and deletes', async () => {
+    const a = await library.savePage({ ...FIELDS, tags: ['x', 'y', ' x '] });
+    const b = await library.savePage({ ...FIELDS, url: 'https://example.com/b', tags: ['x'] });
+    expect(await library.tagCounts()).toEqual([['x', 2], ['y', 1]]);
+    await library.editPage(a, { tags: ['z'] });
+    await library.deletePage(b);
+    expect(await library.tagCounts()).toEqual([['z', 1]]);
+  });
+});
+
+describe('collections', () => {
+  it('reuses a name and keeps pages when a collection is deleted', async () => {
+    const id = await library.createCollection('Reading');
+    expect(await library.createCollection(' reading ')).toBe(id);
+    const key = await library.savePage({ ...FIELDS, collections: [id] });
+    await library.deleteCollection(id);
+    expect(await library.listCollections()).toEqual([]);
+    expect((await page(key)).collections).toEqual([]);
+  });
+
+  it('creates one collection when two windows ask at once', async () => {
+    const ids = await Promise.all([library.createCollection('Same'), library.createCollection('Same')]);
+    expect(ids[0]).toBe(ids[1]);
+    expect(await library.listCollections()).toHaveLength(1);
+  });
+
+  it('will not rename onto another collection', async () => {
+    await library.createCollection('One');
+    const two = await library.createCollection('Two');
+    await expect(library.renameCollection(two, 'ONE')).rejects.toThrow('already have');
+  });
+});
+
+describe('nested collections', () => {
+  const make = async (...names: string[]) => {
+    const ids: string[] = [];
+    for (const name of names) ids.push(await library.createCollection(name));
+    const [a = '', b = '', c = ''] = ids;
+    return { a, b, c };
+  };
+  const parentsNow = async () => Object.fromEntries((await library.listCollections()).map((c) => [c.name, c.parent]));
+
+  it('move inside another and back out', async () => {
+    const { a, b } = await make('A', 'B');
+    await library.moveCollection(b, a);
+    expect(await parentsNow()).toEqual({ A: null, B: a });
+    await library.renameCollection(b, 'B2');
+    expect(await parentsNow()).toEqual({ A: null, B2: a });
+    await library.moveCollection(b, null);
+    expect(await parentsNow()).toEqual({ A: null, B2: null });
+  });
+
+  it('refuse to go inside themselves or what they contain', async () => {
+    const { a, b, c } = await make('A', 'B', 'C');
+    await library.moveCollection(b, a);
+    await library.moveCollection(c, b);
+    for (const inside of [a, b, c]) await expect(library.moveCollection(a, inside)).rejects.toThrow("can't go inside");
+    await expect(library.moveCollection(a, 'gone')).rejects.toThrow('no longer exists');
+    expect(await parentsNow()).toEqual({ A: null, B: a, C: b });
+  });
+
+  it('move up when the one around them is deleted, and highlights leave it', async () => {
+    const { a, b, c } = await make('A', 'B', 'C');
+    await library.moveCollection(b, a);
+    await library.moveCollection(c, b);
+    const data = makeLibrary(1, 2);
+    const [first] = data.annotations;
+    if (!first) throw new Error('empty');
+    first.collections = [b, c];
+    data.collections = await library.listCollections();
+    await library.replaceAll(data, await library.changeCounter());
+    await library.deleteCollection(b);
+    expect(await parentsNow()).toEqual({ A: null, C: a });
+    expect((await library.annotationsFor(first.pageKey)).map((x) => x.collections)).toEqual([[c], []]);
+  });
+
+  it('can be deleted out of a stored loop', async () => {
+    const { a, b } = await make('A', 'B');
+    const data = { ...makeLibrary(0), collections: await library.listCollections() };
+    for (const c of data.collections) c.parent = c.id === a ? b : a;
+    await library.replaceAll(data, await library.changeCounter());
+    await library.deleteCollection(a);
+    expect(await parentsNow()).toEqual({ B: null });
+  });
+
+  it('remember when a page was added, and forget it when the page is taken out', async () => {
+    const { a, b } = await make('A', 'B');
+    const start = now;
+    const key = await library.savePage({ ...FIELDS, collections: [a] });
+    now += 5000;
+    await library.editPage(key, { collections: [a, b] });
+    expect((await page(key)).collectionDates).toEqual({ [a]: start, [b]: start + 5000 });
+    await library.editPage(key, { collections: [b] });
+    expect((await page(key)).collectionDates).toEqual({ [b]: start + 5000 });
+  });
+});
+
+describe('a library from before version 2', () => {
+  it('keeps every value and gains empty fields with the oldest stamp', async () => {
+    const [older, newer] = [formatStamp(1000, 0, 'x'), formatStamp(2000, 0, 'x')];
+    const old = {
+      page: { key: 'e.com', url: 'https://e.com', title: 'T', description: 'D', tags: ['t'], collections: ['c'], private: true, inbox: 0, savedAt: 5, stamps: { url: newer, title: older }, deleted: null },
+      annotation: { id: 'a', pageKey: 'e.com', quote: 'q', stamps: { quote: older }, deleted: null },
+      collection: { id: 'c', name: 'C', stamps: { name: older }, deleted: null },
+    };
+    const name = `old-${n++}`;
+    const db = new Dexie(name);
+    db.version(1).stores({ pages: 'key, inbox, savedAt', annotations: 'id, pageKey', collections: 'id', meta: 'name' });
+    await db.table('pages').add(old.page);
+    await db.table('annotations').add(old.annotation);
+    await db.table('collections').add(old.collection);
+    await db.table('meta').add({ name: 'changes', value: 7 });
+    db.close();
+
+    const all = await new Library(name).snapshot();
+    const blanks = blankPageDetails();
+    const stamps = Object.fromEntries(Object.keys(blanks).map((k) => [k, older]));
+    expect(all.pages).toEqual([{ ...old.page, ...blanks, stamps: { ...old.page.stamps, ...stamps } }]);
+    expect(all.annotations).toEqual([{ ...old.annotation, collections: [], stamps: { quote: older, collections: older } }]);
+    expect(all.collections).toEqual([{ ...old.collection, parent: null, stamps: { name: older, parent: older } }]);
+    expect(all.change).toBe(7);
+  });
+});
+
+describe('imports and restores', () => {
+  const plan = (basedOn: number, over: Partial<ImportChanges> = {}): ImportChanges => ({
+    basedOn, newPages: [], changedPages: [], newAnnotations: [], changedAnnotations: [], newCollections: [], changedCollections: [], ...over,
+  });
+
+  it('refuses a plan made before the library changed, and writes nothing', async () => {
+    const basedOn = await library.changeCounter();
+    await library.savePage(FIELDS);
+    const fields = { ...FIELDS, ...blankPageDetails(), url: 'https://example.com/new', inbox: 0 as const, savedAt: null };
+    await expect(library.applyImport(plan(basedOn, { newPages: [{ key: 'example.com/new', fields }] }))).rejects.toThrow(LibraryChangedError);
+    expect((await library.load()).pages).toHaveLength(1);
+  });
+
+  it('writes nothing when any part of an import fails', async () => {
+    const fields = { ...FIELDS, ...blankPageDetails(), inbox: 0 as const, savedAt: null };
+    const bad = plan(await library.changeCounter(), {
+      newPages: [{ key: 'example.com/a', fields }],
+      changedPages: [{ key: 'missing', changes: { title: 'x' } }],
+      newCollections: [{ id: 'c', name: 'C', parent: null }],
+    });
+    await expect(library.applyImport(bad)).rejects.toThrow(LibraryChangedError);
+    expect(await library.snapshot()).toMatchObject({ pages: [], collections: [], change: 0 });
+    expect(await library.tagCounts()).toEqual([]);
+  });
+
+  it('replaces everything, and later changes count as newer', async () => {
+    await library.savePage(FIELDS);
+    const data = makeLibrary(50, 20);
+    const ahead = data.pages[0];
+    if (!ahead) throw new Error('empty');
+    ahead.stamps.title = `${String(now + 60_000).padStart(15, '0')}-0000-other`;
+    await library.replaceAll(data, await library.changeCounter());
+    const { change, ...restored } = await library.snapshot();
+    const sorted = (rows: { key: string }[]) => [...rows].sort((a, b) => (a.key < b.key ? -1 : 1));
+    expect(sorted(restored.pages)).toEqual(sorted(data.pages));
+    expect(change).toBe(2);
+    await library.editPage(ahead.key, { title: 'later' });
+    expect(compareStamps((await page(ahead.key)).stamps.title, ahead.stamps.title)).toBe(1);
+  });
+
+  it('refuses to replace a library that changed since it was looked at', async () => {
+    const basedOn = await library.changeCounter();
+    const key = await library.savePage(FIELDS);
+    await expect(library.replaceAll(makeLibrary(3), basedOn)).rejects.toThrow(LibraryChangedError);
+    expect((await library.load()).pages.map((p) => p.key)).toEqual([key]);
+  });
+});
+
+describe('what still needs backing up', () => {
+  it('tracks the oldest unsaved change', async () => {
+    const start = now;
+    expect(await library.unsavedSince()).toBeNull();
+    await library.savePage(FIELDS);
+    now += 1000;
+    await library.editPage('example.com/a', { title: 'x' });
+    expect(await library.unsavedSince()).toBe(start);
+    await library.recordBackupSuccess({ change: 1, startedAt: now, path: '/b' });
+    expect(await library.unsavedSince()).toBe(now);
+    await library.recordBackupSuccess({ change: 2, startedAt: now, path: '/b' });
+    expect(await library.unsavedSince()).toBeNull();
+  });
+});

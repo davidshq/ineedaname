@@ -1,0 +1,226 @@
+import type { Page } from '@playwright/test';
+import { makeLibrary } from '../support/generate';
+import { expect, open, restore, savePage, test, url } from './fixtures';
+
+const items = (page: Page) => page.getByRole('listbox', { name: 'Saved items' }).getByRole('option');
+const search = (page: Page) => page.getByRole('searchbox', { name: 'Search your library' });
+
+test('opens and searches a full-size library quickly', async ({ context }) => {
+  test.setTimeout(120_000);
+  await (await restore(context, makeLibrary(60_000, 15_000))).close();
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    new MutationObserver((_m, me) => {
+      if (!document.querySelector('[role=option]')) return;
+      me.disconnect();
+      document.documentElement.dataset.opened = String(performance.now());
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const opened: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    await page.goto(url('library.html'));
+    await expect(items(page).first()).toBeVisible();
+    opened.push(Number(await page.locator('html').getAttribute('data-opened')));
+  }
+  const times = await search(page).evaluate((input: HTMLInputElement) =>
+    ['h', 'ha', 'harbor', 'harbor tag-12', 'quote14999', 'nothing-has-this', ''].map((text) => {
+      input.value = text;
+      const start = performance.now();
+      input.dispatchEvent(new Event('input'));
+      document.body.getBoundingClientRect();
+      return Math.round(performance.now() - start);
+    }));
+  console.log(`opened in ${opened.map(Math.round).join(', ')} ms; searches took ${times.join(', ')} ms`);
+  expect(opened.sort((a, b) => a - b)[1]).toBeLessThan(2000);
+  expect(Math.max(...times)).toBeLessThan(200);
+  expect(await items(page).count()).toBeLessThan(40);
+  await page.getByRole('listbox', { name: 'Saved items' }).press('End');
+  await expect(items(page).last()).toHaveAttribute('aria-posinset', '60000');
+});
+
+test('finds highlights, combines words and filters, and offers a way back from nothing', async ({ context }) => {
+  await restore(context, makeLibrary(1000, 80));
+  const page = await open(context, 'library.html');
+  await search(page).fill('quote13');
+  await expect(items(page)).toHaveCount(1);
+  await expect(items(page).first()).toContainText('quote13');
+  await items(page).first().click();
+  const details = page.getByRole('complementary', { name: 'Selected item' });
+  await expect(details.getByRole('heading', { name: '8 highlights' })).toBeVisible();
+  await expect(details.getByText('quote13')).toBeVisible();
+
+  await search(page).fill('');
+  await page.getByLabel('With highlights').check();
+  await expect(page.getByText('10 items')).toBeVisible();
+  await page.getByLabel('Show').selectOption('read');
+  await expect(page.getByText('9 items')).toBeVisible();
+  await search(page).fill('nothing-has-this');
+  await expect(page.getByText('Nothing matches your search and filters.')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search and filters' }).click();
+  await expect(page.getByText('1,000 items')).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Tags' }).fill('tag-1');
+  const suggestion = page.getByRole('listbox', { name: 'Tags suggestions' }).getByRole('option').first();
+  const uses = Number((await suggestion.locator('.count').textContent()) ?? '0');
+  await suggestion.click();
+  await expect(page.getByText(uses === 1 ? '1 item' : `${uses} items`, { exact: true })).toBeVisible();
+});
+
+test('shows the matching highlight when another word matches the title', async ({ context }) => {
+  const data = makeLibrary(1, 1);
+  const [saved] = data.pages;
+  const [note] = data.annotations;
+  if (!saved || !note) throw new Error('empty');
+  saved.title = 'Recipe';
+  note.quote = 'contains saffron';
+  note.note = 'unrelated remark';
+  await restore(context, data);
+  const page = await open(context, 'library.html');
+  await search(page).fill('recipe saffron');
+  await expect(items(page)).toContainText(['contains saffron']);
+});
+
+test('edits, marks as read and deletes an item', async ({ context }) => {
+  await savePage(context, 'https://example.com/a');
+  const page = await open(context, 'library.html');
+  await page.getByRole('button', { name: /^Inbox/ }).click();
+  await items(page).first().click();
+  const details = page.getByRole('complementary');
+  await expect(details.getByRole('link', { name: 'Open page' })).toHaveAttribute('href', 'https://example.com/a');
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await details.getByLabel('Title').fill('Renamed');
+  await details.getByLabel('URL').fill('https://example.com/moved');
+  await details.getByRole('button', { name: 'Save changes' }).click();
+  await expect(details.getByRole('heading', { name: 'Renamed' })).toBeVisible();
+  await expect(items(page)).toContainText(['example.com/moved']);
+  await details.getByRole('button', { name: 'Mark as read' }).click();
+  await expect(page.getByText('Your inbox is clear.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: /^Everything/ }).click();
+  await items(page).first().click();
+  await details.getByRole('button', { name: 'Delete' }).click();
+  await details.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Nothing saved yet.', { exact: false })).toBeVisible();
+});
+
+test('creates, renames and deletes a collection, keeping its pages', async ({ context }) => {
+  const page = await open(context, 'library.html');
+  await page.getByLabel('New collection name').fill('Recipes');
+  await page.getByLabel('New collection name').press('Enter');
+  await expect(page.getByRole('button', { name: /^Recipes/ })).toBeVisible();
+  await savePage(context, 'https://example.com/bread', async (popup) => {
+    await popup.getByRole('combobox', { name: 'Collections' }).fill('rec');
+    await popup.getByRole('combobox', { name: 'Collections' }).press('ArrowDown');
+    await popup.getByRole('combobox', { name: 'Collections' }).press('Enter');
+  });
+  // Chrome slows down tabs that are not in front.
+  await page.bringToFront();
+  await page.getByRole('button', { name: /^Recipes/ }).click();
+  await expect(items(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByLabel('Collection name', { exact: true }).fill('Baking');
+  await page.getByLabel('Collection name', { exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Baking' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete collection' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Everything' })).toBeVisible();
+  await expect(items(page)).toHaveCount(1);
+});
+
+test('nests collections by keyboard, lists what is inside, and moves them up on delete', async ({ context }) => {
+  const data = makeLibrary(3);
+  data.pages.forEach((p, i) => { p.collections = i === 0 ? ['c2'] : i === 1 ? ['c1', 'c2'] : []; });
+  data.collections = data.collections.slice(0, 3);
+  await restore(context, data);
+  const page = await open(context, 'library.html');
+  const views = page.getByRole('list', { name: 'Collections' });
+  const view = (i: number) => views.getByRole('button', { name: new RegExp(`^Collection ${i}`) });
+  const move = async (i: number, inside: string, notOffered: string[]) => {
+    await view(i).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: `Collection ${i}` })).toBeVisible();
+    await page.getByRole('button', { name: 'Move', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    const select = page.getByLabel('Inside');
+    await expect(select).toBeFocused();
+    const offered = await select.getByRole('option').allTextContents();
+    for (const name of notOffered) expect(offered.filter((o) => o.endsWith(name))).toEqual([]);
+    await page.keyboard.type(inside);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+  };
+  await move(2, 'Collection 1', ['Collection 2']);
+  await expect(views.getByRole('listitem').filter({ hasText: 'Collection 1' }).getByRole('listitem')).toContainText(['Collection 2']);
+  await move(1, 'Collection 0', ['Collection 1', 'Collection 2']);
+  await expect(view(0)).toHaveText('Collection 02');
+  await view(0).click();
+  await expect(items(page)).toHaveCount(2);
+
+  await view(1).click();
+  await page.getByRole('button', { name: 'Delete collection' }).click();
+  await expect(page.getByText('Collections inside it move up a level.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(view(1)).toHaveCount(0);
+  await expect(views.getByRole('listitem').filter({ hasText: 'Collection 0' }).getByRole('listitem')).toHaveText(['Collection 22']);
+  await expect(view(0)).toHaveText('Collection 02');
+});
+
+test('shows publication details and highlight collections, and never asks for the preview image', async ({ context }) => {
+  const data = makeLibrary(1, 1);
+  const [saved] = data.pages;
+  const [note] = data.annotations;
+  if (!saved || !note) throw new Error('empty');
+  Object.assign(saved, { authors: ['Zed First', 'Amy Second'], publication: 'The Paper', accessedAt: 1_200_000_000_000, previewUrl: 'https://images.example/i.png', collections: [] });
+  note.collections = ['c4'];
+  await restore(context, data);
+  const asked: string[] = [];
+  context.on('request', (r) => asked.push(r.url()));
+  const page = await open(context, 'library.html');
+  await search(page).fill('amy second');
+  await items(page).first().click();
+  const details = page.getByRole('complementary');
+  await expect(details.getByText('By Zed First, Amy Second')).toBeVisible();
+  await expect(details.getByText('Publication: The Paper')).toBeVisible();
+  await expect(details.getByText(/^Published: /)).toBeVisible();
+  await expect(details.getByText(/^Accessed: /)).toBeVisible();
+  await expect(details.getByText(/In Collection 4$/)).toBeVisible();
+  await page.getByRole('button', { name: /^Collection 4/ }).click();
+  await expect(items(page)).toHaveCount(1);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.filter((u) => !u.startsWith('chrome-extension://'))).toEqual([]);
+});
+
+test('shows text from web pages as text, never as markup or a script link', async ({ context }) => {
+  const data = makeLibrary(1, 1);
+  const [page0] = data.pages;
+  const [note] = data.annotations;
+  if (!page0 || !note) throw new Error('empty');
+  page0.title = '<img src=x onerror="document.title=1">';
+  page0.url = 'javascript:alert(1)';
+  note.quote = '<script>1</script><b>bold</b>';
+  await restore(context, data);
+  const page = await open(context, 'library.html');
+  await items(page).first().click();
+  const details = page.getByRole('complementary');
+  await expect(details.getByRole('heading', { level: 2 })).toHaveText(page0.title);
+  await expect(details.getByText(note.quote)).toBeVisible();
+  await expect(details.getByRole('link')).toHaveCount(0);
+});
+
+test('a page saved elsewhere appears, and an open edit form is left alone', async ({ context }) => {
+  await savePage(context, 'https://example.com/a');
+  const page = await open(context, 'library.html');
+  await items(page).first().click();
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByLabel('Title').fill('Half typed');
+  await savePage(context, 'https://example.com/b');
+  await expect(items(page)).toHaveCount(2);
+  await expect(page.getByLabel('Title')).toHaveValue('Half typed');
+});
+
+test('warns after three days of changes without a backup', async ({ context }) => {
+  await savePage(context, 'https://example.com/a');
+  const page = await context.newPage();
+  await page.clock.install({ time: Date.now() + 3 * 24 * 3600 * 1000 + 1000 });
+  await page.goto(url('library.html'));
+  await expect(page.getByRole('alert').filter({ hasText: 'not in any backup' })).toBeVisible();
+});

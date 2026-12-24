@@ -1,0 +1,98 @@
+import type { Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { toBookmarksHtml } from '../../src/backup/bookmarks-html';
+import { makeLibrary } from '../support/generate';
+import { expect, open, savePage, test } from './fixtures';
+
+const choose = (page: Page, name: string, text: string) =>
+  page.getByLabel('File to import').setInputFiles({ name, mimeType: 'text/html', buffer: Buffer.from(text) });
+const bookmarks = (n: number) => toBookmarksHtml(makeLibrary(n).pages);
+
+test('previews, imports, and then has nothing more to add', async ({ context }) => {
+  await savePage(context, 'https://example.com/mine');
+  const page = await open(context, 'options.html');
+  await choose(page, 'b.html', bookmarks(1200));
+  await expect(page.getByText('1,200 new pages')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('Import cancelled. Nothing was changed.')).toBeVisible();
+
+  await choose(page, 'b.html', bookmarks(1200));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 1,200 pages')).toBeVisible();
+  await choose(page, 'b.html', bookmarks(1200));
+  await expect(page.getByText('Everything in this file is already in your library')).toBeVisible();
+
+  const library = await open(context, 'library.html');
+  await expect(library.getByRole('button', { name: /^Inbox/ })).toHaveText('Inbox1');
+  await expect(library.getByRole('button', { name: /^Everything/ })).toHaveText('Everything1,201');
+});
+
+test('names what a Memex file has that is not imported, before and after', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  const file = {
+    format: 'memex-v1-export', version: 2, collections: [{ name: 'Inner', parent: 'Outer' }, { name: 'Outer', parent: null }],
+    pages: [{ url: 'https://example.com/m', title: 'M', spaces: ['Inner'], text: 'words', mystery: 1, annotations: [] }],
+  };
+  await choose(page, 'library.json', JSON.stringify(file));
+  await expect(page.getByText('2 new collections')).toBeVisible();
+  for (const what of ['saved page text (1 page)', 'mystery (1 page)']) await expect(page.getByText(what)).toBeVisible();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 1 page')).toBeVisible();
+  await expect(page.getByText('saved page text (1 page)')).toBeVisible();
+  const library = await open(context, 'library.html');
+  await library.getByRole('button', { name: /^Outer/ }).click();
+  await expect(library.getByText('1 item', { exact: true })).toBeVisible();
+});
+
+test('works the preview out again if the library changed meanwhile', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  const first = makeLibrary(1).pages[0]?.url ?? '';
+  await choose(page, 'b.html', bookmarks(3));
+  await expect(page.getByText('3 new pages')).toBeVisible();
+  await savePage(context, first);
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('2 new pages')).toBeVisible();
+  await expect(page.getByText('Nothing has been imported yet', { exact: false })).toBeVisible();
+});
+
+test('closing the page partway through leaves the library as it was', async ({ context }) => {
+  await savePage(context, 'https://example.com/mine');
+  const page = await open(context, 'options.html');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    let calls = 0;
+    IDBObjectStore.prototype.put = function (...args: [unknown, IDBValidKey?]) {
+      if (this.name === 'pages' && ++calls === 10_000) document.documentElement.dataset.halfway = 'yes';
+      return put.apply(this, args);
+    };
+  });
+  await choose(page, 'b.html', bookmarks(40_000));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await page.locator('html[data-halfway]').waitFor({ state: 'attached' });
+  await page.close();
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('1 item', { exact: true })).toBeVisible();
+});
+
+test('refuses other files and says what it accepts', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  await choose(page, 'notes.html', '<p>hello</p>');
+  await expect(page.getByRole('alert').filter({ hasText: 'Choose a bookmark file' })).toBeVisible();
+});
+
+test('settings take effect, and bookmarks export to a file', async ({ context, profile }) => {
+  await savePage(context, 'https://example.com/a');
+  const page = await open(context, 'options.html');
+  await page.getByLabel('Make new saves private').uncheck();
+  await page.getByRole('button', { name: 'Export bookmarks' }).click();
+  await expect(page.getByText('Exported 1 bookmark.')).toBeVisible();
+  const exported = () => fs.readdirSync(profile.downloads).filter((f) => /^bookmarks-.*\.html$/.test(f));
+  await expect.poll(exported).toHaveLength(1);
+  expect(fs.readFileSync(path.join(profile.downloads, exported()[0] ?? ''), 'utf8')).toContain('HREF="https://example.com/a"');
+  await savePage(context, 'https://example.com/b', async (popup) => {
+    await expect(popup.getByLabel('Private')).not.toBeChecked();
+  });
+  await page.reload();
+  await expect(page.getByLabel('Make new saves private')).not.toBeChecked();
+});

@@ -1,0 +1,532 @@
+import Dexie, { type Table } from 'dexie';
+import { UserError } from '../errors';
+import { normalizeUrl } from '../url/normalize';
+import { maxStamp, newDeviceId, nextStamp, receiveStamp, type Stamp } from './hlc';
+import { cleanName, cleanTags } from './names';
+import { isInside } from './tree';
+import {
+  DEFAULT_SETTINGS,
+  NO_BACKUPS,
+  type AnnotationFields,
+  type AnnotationRecord,
+  type BackupStatus,
+  type CollectionRecord,
+  type EnteredFields,
+  type LibraryData,
+  type PageFields,
+  type PageRecord,
+  type Settings,
+  type Snapshot,
+} from './types';
+import { blankPageDetails, upgradeAnnotation, upgradeCollection, upgradePage } from './upgrade';
+
+export class AlreadySavedError extends UserError {
+  constructor(readonly key: string) {
+    super('That address is already in your library.');
+  }
+}
+
+export class CannotSaveError extends UserError {
+  constructor() {
+    super("That address can't be saved. It must start with http:// or https://.");
+  }
+}
+
+/** The library changed after an import or restore was previewed, so the preview is out of date. */
+export class LibraryChangedError extends UserError {
+  constructor() {
+    super('Your library changed while you were looking at the preview.');
+  }
+}
+
+export interface ImportChanges {
+  /** Change counter when the plan was made. */
+  basedOn: number;
+  newPages: { key: string; fields: PageFields }[];
+  changedPages: { key: string; changes: Partial<PageFields> }[];
+  newAnnotations: { id: string; fields: AnnotationFields }[];
+  /** Known highlights that gain collections. */
+  changedAnnotations: { id: string; collections: string[] }[];
+  newCollections: { id: string; name: string; parent: string | null }[];
+  /** Known collections that gain a parent. */
+  changedCollections: { id: string; parent: string }[];
+}
+
+interface MetaRow {
+  name: string;
+  value: unknown;
+}
+
+const BATCH = 5000;
+
+const BLANK_PAGE: PageFields = {
+  url: '',
+  title: '',
+  description: '',
+  tags: [],
+  collections: [],
+  private: true,
+  inbox: 0,
+  savedAt: null,
+  ...blankPageDetails(),
+};
+
+function stampAll<K extends string>(fields: Record<K, unknown>, stamp: Stamp): Record<K, Stamp> {
+  return Object.fromEntries(Object.keys(fields).map((k) => [k, stamp])) as Record<K, Stamp>;
+}
+
+/** Whether two field values are equal, including lists and the dates by collection. */
+export function same(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a === b;
+  const [x, y] = [new Map(Object.entries(a)), new Map(Object.entries(b))];
+  return x.size === y.size && [...x].every(([k, v]) => y.has(k) && y.get(k) === v);
+}
+
+/** Copies only known fields, so callers can pass wider objects. */
+function pageFields(from: PageFields): PageFields {
+  const collections = [...new Set(from.collections)];
+  return {
+    url: from.url.trim(),
+    title: from.title.trim(),
+    description: from.description.trim(),
+    tags: cleanTags(from.tags),
+    collections,
+    private: from.private,
+    inbox: from.inbox,
+    savedAt: from.savedAt,
+    collectionDates: Object.fromEntries(Object.entries(from.collectionDates).filter(([id]) => collections.includes(id))),
+    authors: from.authors,
+    publication: from.publication.trim(),
+    publishedAt: from.publishedAt,
+    accessedAt: from.accessedAt,
+    previewUrl: from.previewUrl,
+  };
+}
+
+/**
+ * The library in IndexedDB. Every change goes through change(), which runs one
+ * transaction that also issues the clock stamp, counts the change (so backup
+ * knows whether there is anything new), and keeps the tag counts right.
+ */
+export class Library {
+  private readonly db: Dexie;
+  private readonly pages: Table<PageRecord, string>;
+  private readonly annotations: Table<AnnotationRecord, string>;
+  private readonly collections: Table<CollectionRecord, string>;
+  private readonly meta: Table<MetaRow, string>;
+
+  constructor(
+    name = 'library',
+    private readonly now: () => number = Date.now,
+  ) {
+    this.db = new Dexie(name);
+    this.db.version(1).stores({
+      pages: 'key, inbox, savedAt',
+      annotations: 'id, pageKey',
+      collections: 'id',
+      meta: 'name',
+    });
+    // The indexes are the same; the records gain fields. One transaction: all of it, or the old version stays.
+    this.db.version(2).upgrade(async (tx) => {
+      await tx.table('pages').toCollection().modify(upgradePage);
+      await tx.table('annotations').toCollection().modify(upgradeAnnotation);
+      await tx.table('collections').toCollection().modify(upgradeCollection);
+    });
+    this.pages = this.db.table('pages');
+    this.annotations = this.db.table('annotations');
+    this.collections = this.db.table('collections');
+    this.meta = this.db.table('meta');
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ---- reading
+
+  async getPage(key: string): Promise<PageRecord | undefined> {
+    const page = await this.pages.get(key);
+    return page && page.deleted === null ? page : undefined;
+  }
+
+  async annotationsFor(key: string): Promise<AnnotationRecord[]> {
+    const rows = await this.annotations.where('pageKey').equals(key).toArray();
+    return rows.filter((a) => a.deleted === null);
+  }
+
+  async listCollections(): Promise<CollectionRecord[]> {
+    const rows = (await this.collections.toArray()).filter((c) => c.deleted === null);
+    return rows.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Every tag with the number of pages using it, most used first. */
+  async tagCounts(): Promise<[string, number][]> {
+    const counts = await this.readMeta<Map<string, number>>('tagCounts', new Map());
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }
+
+  settings(): Promise<Settings> {
+    return this.readMeta('settings', DEFAULT_SETTINGS);
+  }
+
+  backupStatus(): Promise<BackupStatus> {
+    return this.readMeta('backup', NO_BACKUPS);
+  }
+
+  /** Counts changes ever made here. Equal values mean nothing changed in between. */
+  changeCounter(): Promise<number> {
+    return this.readMeta('changes', 0);
+  }
+
+  /** When the oldest change not yet in a backup was made, or null if there is none. */
+  unsavedSince(): Promise<number | null> {
+    return this.readMeta<number | null>('unsavedSince', null);
+  }
+
+  /** Everything not deleted, with the change counter it was read at. */
+  async load(): Promise<LibraryData & { change: number }> {
+    const { change, ...all } = await this.snapshot();
+    const live = <T extends { deleted: Stamp | null }>(rows: T[]) => rows.filter((r) => r.deleted === null);
+    return { pages: live(all.pages), annotations: live(all.annotations), collections: live(all.collections), change };
+  }
+
+  /** Everything, deletion records included, as of one moment. */
+  snapshot(): Promise<Snapshot & { change: number }> {
+    return this.db.transaction('r', this.db.tables, async () => {
+      const [pages, annotations, collections, settings, change] = await Promise.all([
+        this.pages.toArray(),
+        this.annotations.toArray(),
+        this.collections.toArray(),
+        this.settings(),
+        this.changeCounter(),
+      ]);
+      return { pages, annotations, collections, settings, change };
+    });
+  }
+
+  // ---- changing
+
+  /** Saves a new page. Throws AlreadySavedError rather than touch an existing one. */
+  async savePage(fields: EnteredFields): Promise<string> {
+    const key = normalizeUrl(fields.url.trim());
+    if (key === null) throw new CannotSaveError();
+    const now = this.now();
+    const record = pageFields({
+      ...BLANK_PAGE, ...fields, savedAt: now, inbox: 1, collectionDates: Object.fromEntries(fields.collections.map((id) => [id, now])),
+    });
+    await this.change(async (stamp) => {
+      const old = await this.pages.get(key);
+      if (old && old.deleted === null) throw new AlreadySavedError(key);
+      await this.putPages([{ key, ...record, stamps: stampAll(record, stamp), deleted: null }], [old]);
+    });
+    return key;
+  }
+
+  /** Changes some fields. Returns the page's key, which changes if its address does. */
+  async editPage(key: string, wantedChanges: Partial<PageFields>): Promise<string> {
+    const old = await this.getPage(key);
+    if (!old) throw new UserError('That page is no longer in your library.');
+    const added = (wantedChanges.collections ?? []).filter((id) => !old.collections.includes(id));
+    const changes = added.length
+      ? { ...wantedChanges, collectionDates: { ...old.collectionDates, ...Object.fromEntries(added.map((id) => [id, this.now()])) } }
+      : wantedChanges;
+    const wanted = pageFields({ ...old, ...changes });
+    const newKey = wanted.url === old.url ? key : normalizeUrl(wanted.url);
+    if (newKey === null) throw new CannotSaveError();
+    if (!Object.keys(wanted).some((f) => !same(wanted[f as keyof PageFields], old[f as keyof PageFields]))) return key;
+
+    await this.change(async (stamp) => {
+      const current = await this.pages.get(key);
+      if (!current || current.deleted !== null) throw new UserError('That page is no longer in your library.');
+      const next = this.edited(current, changes, stamp);
+      if (newKey === key) {
+        await this.putPages([next], [current]);
+        return;
+      }
+      const target = await this.pages.get(newKey);
+      if (target && target.deleted === null) throw new AlreadySavedError(newKey);
+      const moved = { ...next, key: newKey, stamps: stampAll(pageFields(next), stamp) };
+      await this.putPages([this.tombstone(key, stamp), moved], [current, target]);
+      const attached = await this.annotations.where('pageKey').equals(key).toArray();
+      await this.annotations.bulkPut(
+        attached.map((a) => ({ ...a, pageKey: newKey, stamps: { ...a.stamps, pageKey: stamp } })),
+      );
+    });
+    return newKey;
+  }
+
+  /** Deletes a page and its highlights, leaving deletion records. */
+  async deletePage(key: string): Promise<void> {
+    if (!(await this.getPage(key))) return;
+    await this.change(async (stamp) => {
+      await this.putPages([this.tombstone(key, stamp)], [await this.pages.get(key)]);
+      const attached = await this.annotations.where('pageKey').equals(key).toArray();
+      await this.annotations.bulkPut(
+        attached.map((a) => ({
+          ...a,
+          quote: '',
+          note: '',
+          color: null,
+          createdAt: null,
+          updatedAt: null,
+          selector: null,
+          original: null,
+          collections: [],
+          deleted: a.deleted ?? stamp,
+        })),
+      );
+    });
+  }
+
+  /** Creates a collection, or returns the existing one with that name. */
+  async createCollection(rawName: string): Promise<string> {
+    const name = this.collectionName(rawName);
+    const known = await this.collectionNamed(name);
+    if (known) return known.id;
+    return this.change(async (stamp) => {
+      // Another window may have created it since the check above.
+      const existing = await this.collectionNamed(name);
+      if (existing) return existing.id;
+      const id = crypto.randomUUID();
+      await this.collections.put({ id, name, parent: null, stamps: { name: stamp, parent: stamp }, deleted: null });
+      return id;
+    });
+  }
+
+  async renameCollection(id: string, rawName: string): Promise<void> {
+    const name = this.collectionName(rawName);
+    await this.change(async (stamp) => {
+      const clash = await this.collectionNamed(name);
+      if (clash && clash.id !== id) throw new UserError(`You already have a collection called "${clash.name}".`);
+      const old = await this.collections.get(id);
+      if (!old || old.deleted !== null) throw new UserError('That collection no longer exists.');
+      await this.collections.put({ ...old, name, stamps: { ...old.stamps, name: stamp } });
+    });
+  }
+
+  /** Puts a collection inside another, or at the top level if parent is null. */
+  async moveCollection(id: string, parent: string | null): Promise<void> {
+    await this.change(async (stamp) => {
+      const all = await this.listCollections();
+      const old = all.find((c) => c.id === id);
+      if (!old || (parent !== null && !all.some((c) => c.id === parent))) throw new UserError('That collection no longer exists.');
+      if (parent !== null && isInside(new Map(all.map((c) => [c.id, c.parent])), parent, id)) {
+        throw new UserError("A collection can't go inside itself or a collection it contains.");
+      }
+      await this.collections.put({ ...old, parent, stamps: { ...old.stamps, parent: stamp } });
+    });
+  }
+
+  /** Deletes a collection. Its pages stay in the library, and collections inside it move up a level. */
+  async deleteCollection(id: string): Promise<void> {
+    await this.change(async (stamp) => {
+      const old = await this.collections.get(id);
+      if (!old) return;
+      const members = await this.pages.filter((p) => p.collections.includes(id)).toArray();
+      await this.putPages(
+        members.map((p) => this.edited(p, { collections: p.collections.filter((c) => c !== id) }, stamp)),
+        members,
+      );
+      const highlights = await this.annotations.filter((a) => a.collections.includes(id)).toArray();
+      await this.annotations.bulkPut(
+        highlights.map((a) => ({ ...a, collections: a.collections.filter((c) => c !== id), stamps: { ...a.stamps, collections: stamp } })),
+      );
+      const inside = await this.collections.filter((c) => c.parent === id && c.id !== id).toArray();
+      await this.collections.bulkPut(
+        // A stored loop could make the new parent the collection itself.
+        inside.map((c) => ({ ...c, parent: old.parent === c.id ? null : old.parent, stamps: { ...c.stamps, parent: stamp } })),
+      );
+      await this.collections.put({ ...old, name: '', parent: null, deleted: stamp });
+    });
+  }
+
+  async updateSettings(changes: Partial<Settings>): Promise<void> {
+    await this.change(async () => this.writeMeta('settings', { ...(await this.settings()), ...changes }));
+  }
+
+  /** Writes a planned import: all of it, or nothing if anything goes wrong. */
+  async applyImport(plan: ImportChanges): Promise<void> {
+    if (changesNothing(plan)) return;
+    await this.change(async (stamp) => {
+      if ((await this.changeCounter()) !== plan.basedOn) throw new LibraryChangedError();
+      await this.collections.bulkPut(
+        plan.newCollections.map((c) => ({ ...c, stamps: { name: stamp, parent: stamp }, deleted: null })),
+      );
+      for (const { id, parent } of plan.changedCollections) {
+        const old = await this.collections.get(id);
+        if (!old || old.deleted !== null) throw new LibraryChangedError();
+        await this.collections.put({ ...old, parent, stamps: { ...old.stamps, parent: stamp } });
+      }
+      for (const batch of batches(plan.newPages)) {
+        const old = await this.pages.bulkGet(batch.map((p) => p.key));
+        const next = batch.map(({ key, fields }) => {
+          const clean = pageFields(fields);
+          return { key, ...clean, stamps: stampAll(clean, stamp), deleted: null };
+        });
+        await this.putPages(next, old);
+      }
+      for (const batch of batches(plan.changedPages)) {
+        const old = await this.pages.bulkGet(batch.map((p) => p.key));
+        const next = batch.map((p, i) => {
+          const current = old[i];
+          if (!current || current.deleted !== null) throw new LibraryChangedError();
+          return this.edited(current, p.changes, stamp);
+        });
+        await this.putPages(next, old);
+      }
+      for (const batch of batches(plan.newAnnotations)) {
+        await this.annotations.bulkPut(
+          batch.map(({ id, fields }) => ({ id, ...fields, stamps: stampAll(fields, stamp), deleted: null })),
+        );
+      }
+      for (const batch of batches(plan.changedAnnotations)) {
+        const old = await this.annotations.bulkGet(batch.map((a) => a.id));
+        await this.annotations.bulkPut(batch.map(({ collections }, i) => {
+          const current = old[i];
+          if (!current || current.deleted !== null) throw new LibraryChangedError();
+          return { ...current, collections, stamps: { ...current.stamps, collections: stamp } };
+        }));
+      }
+    });
+  }
+
+  /**
+   * Replaces the whole library, as restoring a backup does: completely, or not at all.
+   * Refuses if anything changed since the change counter was `basedOn`, as that would be lost.
+   */
+  async replaceAll(next: Snapshot, basedOn: number): Promise<void> {
+    await this.change(async () => {
+      if ((await this.changeCounter()) !== basedOn) throw new LibraryChangedError();
+      await Promise.all([this.pages.clear(), this.annotations.clear(), this.collections.clear()]);
+      const counts = new Map<string, number>();
+      let latest: Stamp | undefined;
+      const seen = (r: { stamps: Record<string, Stamp>; deleted: Stamp | null }) => {
+        latest = maxStamp(latest, r.deleted, ...Object.values(r.stamps));
+      };
+      for (const batch of batches(next.pages)) {
+        for (const p of batch) {
+          seen(p);
+          for (const t of p.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+        }
+        await this.pages.bulkPut(batch);
+      }
+      for (const batch of batches(next.annotations)) {
+        batch.forEach(seen);
+        await this.annotations.bulkPut(batch);
+      }
+      next.collections.forEach(seen);
+      await this.collections.bulkPut(next.collections);
+      await this.writeMeta('tagCounts', counts);
+      await this.writeMeta('settings', next.settings);
+      // Changes made from now on must count as newer than anything restored.
+      if (latest !== undefined) {
+        const last = await this.readMeta<Stamp | null>('lastStamp', null);
+        await this.writeMeta('lastStamp', receiveStamp(last, latest, this.now(), await this.deviceId()));
+      }
+    });
+  }
+
+  // ---- backup bookkeeping (not a change to the library)
+
+  async recordBackupFailure(error: string): Promise<void> {
+    await this.db.transaction('rw', this.meta, async () => {
+      await this.writeMeta('backup', { ...(await this.backupStatus()), error });
+    });
+  }
+
+  /** Records a finished backup that contains the library as of `change`, read at `startedAt`. */
+  async recordBackupSuccess(done: { change: number; startedAt: number; path: string }): Promise<void> {
+    await this.db.transaction('rw', this.meta, async () => {
+      await this.writeMeta('backup', {
+        ...(await this.backupStatus()),
+        lastSuccessAt: done.startedAt,
+        lastSuccessChange: done.change,
+        lastSuccessPath: done.path,
+        error: null,
+      });
+      const upToDate = (await this.changeCounter()) === done.change;
+      await this.writeMeta('unsavedSince', upToDate ? null : done.startedAt);
+    });
+  }
+
+  async setAutoBackupFiles(autoFiles: BackupStatus['autoFiles']): Promise<void> {
+    await this.db.transaction('rw', this.meta, async () => {
+      await this.writeMeta('backup', { ...(await this.backupStatus()), autoFiles });
+    });
+  }
+
+  // ---- internals
+
+  private async change<T>(work: (stamp: Stamp) => PromiseLike<T>): Promise<T> {
+    return this.db.transaction('rw', this.db.tables, async () => {
+      const stamp = nextStamp(await this.readMeta<Stamp | null>('lastStamp', null), this.now(), await this.deviceId());
+      await this.writeMeta('lastStamp', stamp);
+      const result = await work(stamp);
+      await this.writeMeta('changes', (await this.changeCounter()) + 1);
+      if ((await this.unsavedSince()) === null) await this.writeMeta('unsavedSince', this.now());
+      return result;
+    });
+  }
+
+  private edited(old: PageRecord, changes: Partial<PageFields>, stamp: Stamp): PageRecord {
+    const wanted = pageFields({ ...old, ...changes });
+    const stamps = { ...old.stamps };
+    for (const f of Object.keys(wanted) as (keyof PageFields)[]) if (!same(wanted[f], old[f])) stamps[f] = stamp;
+    return { key: old.key, ...wanted, stamps, deleted: null };
+  }
+
+  private tombstone(key: string, stamp: Stamp): PageRecord {
+    return { key, ...BLANK_PAGE, stamps: stampAll(BLANK_PAGE, stamp), deleted: stamp };
+  }
+
+  /** Writes pages and moves the tag counts from the old versions to the new. */
+  private async putPages(next: PageRecord[], old: (PageRecord | undefined)[]): Promise<void> {
+    const counts = await this.readMeta<Map<string, number>>('tagCounts', new Map());
+    const add = (tag: string, by: number) => {
+      const n = (counts.get(tag) ?? 0) + by;
+      if (n > 0) counts.set(tag, n);
+      else counts.delete(tag);
+    };
+    for (const p of next) for (const t of p.tags) add(t, 1);
+    for (const p of old) for (const t of p?.tags ?? []) add(t, -1);
+    await this.pages.bulkPut(next);
+    await this.writeMeta('tagCounts', counts);
+  }
+
+  private collectionName(raw: string): string {
+    const name = cleanName(raw);
+    if (!name) throw new UserError('Give the collection a name.');
+    return name;
+  }
+
+  private async collectionNamed(name: string): Promise<CollectionRecord | undefined> {
+    const wanted = name.toLowerCase();
+    return (await this.listCollections()).find((c) => c.name.toLowerCase() === wanted);
+  }
+
+  private async deviceId(): Promise<string> {
+    const known = await this.readMeta<string | null>('deviceId', null);
+    if (known) return known;
+    const id = newDeviceId();
+    await this.writeMeta('deviceId', id);
+    return id;
+  }
+
+  private async readMeta<T>(name: string, fallback: T): Promise<T> {
+    const row = await this.meta.get(name);
+    return row === undefined ? fallback : (row.value as T);
+  }
+
+  private async writeMeta(name: string, value: unknown): Promise<void> {
+    await this.meta.put({ name, value });
+  }
+}
+
+export const changesNothing = (plan: ImportChanges): boolean =>
+  [plan.newPages, plan.changedPages, plan.newAnnotations, plan.changedAnnotations, plan.newCollections, plan.changedCollections]
+    .every((list) => list.length === 0);
+
+export function* batches<T>(rows: readonly T[], size = BATCH): Generator<T[]> {
+  for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
+}
+

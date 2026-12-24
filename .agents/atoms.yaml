@@ -1,0 +1,58 @@
+library: https://github.com/davidshq/atomic-rules
+atoms:
+  # Working in this repo
+  - git/user-owns-the-index
+  - git/commit-only-on-an-explicit-request
+  - git/no-agent-attribution
+  - safety/never-discard-changes-you-did-not-make
+  - writing/ascii-only
+  - id: safety/nothing-private-in-the-repo
+    params:
+      allowed_identity: >-
+        the GitHub owner and repo names of the projects this one draws on, and the author name in git
+        history
+  - safety/no-secrets-get-committed
+  - id: safety/scan-the-diff-for-secrets-before-committing
+    params:
+      secret_pattern: >-
+        `-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]|gh[pousr]_[A-Za-z0-9]|github_pat_[A-Za-z0-9]|sk-(ant|proj)-[A-Za-z0-9]|sk_live_[A-Za-z0-9]|AIza[A-Za-z0-9]|xox[abeprs]-[A-Za-z0-9]|(password|passwd|secret|token|api_?key)[^A-Za-z0-9 ]?(=| *[:=] *[^A-Za-z0-9 <{$(])[A-Za-z0-9]`
+        (`grep -nEi -e`, with the pattern in single quotes)
+  - workflow/no-subagents-without-permission
+  - workflow/design-docs-only-for-open-questions
+  - id: workflow/use-openspec-for-significant-work
+    params:
+      openspec_version: 2.4.1
+  # How the rules are kept
+  - meta/one-rules-file-imported-per-tool
+  - meta/rules-live-in-the-repo-not-agent-memory
+  - meta/check-that-the-rules-load
+  - docs/never-hand-edit-generated-files
+  # Protecting the library
+  - code/validate-data-where-it-enters
+  - code/ask-what-can-run-during-each-await
+  - code/a-missing-record-is-not-a-delete
+  - code/errors-keep-their-cause-and-are-never-swallowed
+  - database/multi-step-writes-are-atomic
+  - web/give-stored-state-a-version
+  - code/build-the-smallest-thing-that-meets-the-request
+  # The extension
+  - web/extension-workers-keep-no-state-in-memory
+  - web/extensions-ask-for-the-fewest-permissions
+  - web/never-put-untrusted-text-into-html
+  - web/check-a-links-protocol-before-rendering-it
+  - web/new-ui-meets-wcag-aa
+  - web/status-messages-are-announced
+  - web/ids-are-unique-per-instance
+  - typescript/check-what-an-index-returns
+  - typescript/no-non-null-assertions
+  - tooling/run-the-installed-tool-not-a-bare-npx
+  # Testing
+  - id: testing/new-logic-ships-with-its-test
+    params:
+      strict_areas: storage, backup and restore, import, search and address matching
+  - testing/development-runs-use-a-scratch-store
+  - testing/checks-perform-the-key-action
+  - testing/prove-a-new-check-can-fail
+  - testing/test-at-the-layer-that-can-see-the-behavior
+  - testing/find-elements-the-way-a-user-does
+  - testing/wait-on-state-and-freeze-the-clock
