@@ -2,10 +2,13 @@
 
 ## Context
 
-See proposal.md for motivation. The current design is in the `mvp-local-library` change.
+See proposal.md for motivation. The current design is in `openspec/changes/archive/2026-12-24-mvp-local-library`.
 
 - The CSV export at hand is from March 2024. It has 239,489 highlights and 298 sticky notes. All of its pages are already in the library, and 1,302 pages were saved after it. It has no dates, colors, positions, or ids for highlights.
-- Two open-source clients read a creation date for each highlight and dated comments from Diigo's API. Diigo's own API page refused an automated request, so its limits, and whether it works for this account, are unknown.
+- Diigo's API was used for the whole library on 2026-12-24: 54,618 bookmarks with 243,091 highlights and 292 comments, all of them dated. It has no colors, positions, or ids for highlights.
+- The API has everything in the CSV except for files stored on Diigo, which it leaves out: 79 PDFs and 2 images, with 2,495 highlights and 12 sticky notes. It also has 5,591 highlights on the pages saved after the CSV and 506 more on older pages.
+- 547 requests, 7 seconds apart, met no limit. Diigo says that there is one, answered with error 400, but publishes no number. Its bot check refuses Node's own client and lets curl through.
+- At least 2 of the 79 PDFs are missing from Diigo's own storage. The files are not part of this change.
 - All extension pages share one process and one thread.
 
 Measured in Chromium on the development computer with 57,048 pages and made-up highlights shaped like the real ones:
@@ -38,13 +41,15 @@ The opening times were repeated on a real disk with the file cache cleared, and 
 
 **A script converts either source into one file.** The extension then has one format to read, whichever source is used, and needs no CSV parser. The script is TypeScript in `extension/tools/`, so that it shares the code for page addresses and is tested with the rest. The alternative, reading the CSV in the extension, was planned before the API was considered; it would tie the extension to the poorer source.
 
-**The script asks for the Diigo password when it runs.** It never takes it as an argument, writes it to a file, or prints it. The API key is asked for in the same way. Requests are made one at a time, with a pause between them, and a stopped download continues where it left off.
+**The script reads the Diigo user name, password, and API key from `.env`,** in the root of the repo, which git ignores. It never takes them as arguments, prints them, or writes them anywhere. The file is outside `extension/`, where the build tool would load it. Requests are made one at a time, with a pause between them, and a stopped download continues where it left off.
+
+**The API's answers are the source, and the CSV fills in the 81 stored files.** Their highlights have no dates. The answers have 4 addresses twice and 680 exact repeats of a highlight on one page.
 
 **The file is `library.json` with a named source.** The Memex layout already holds pages, highlights, notes, dates, and markup. A new format name, `ineedaname-import`, adds a `source`, and that source replaces the fixed `memex` in highlight ids. Old Memex files are read as before.
 
-**Highlight ids come from the content.** The script makes each id from a SHA-256 of the page key and the highlight's text as Diigo gave it, with runs of spaces made one. A later download then adds only what is new. If the API turns out to give lasting ids, use those instead. Exact repeats on one page become one highlight, and the script reports how many.
+**Highlight ids come from the content.** The script makes each id from a SHA-256 of the page key and the highlight's text as Diigo gave it, with runs of spaces made one. A later download then adds only what is new. Exact repeats on one page become one highlight, and the script reports how many.
 
-**In the CSV, a highlight starts at a line beginning `Highlight:`, and a note at `Sticky notes:`.** The file has no other structure. A sticky note belongs to the highlight before it, as all 298 do. A highlight that itself contains such a line is split in two, without losing text. Dates are UTC and tags are separated by commas; both were checked against the bookmark file. This is used only if the API does not work.
+**In the CSV, a highlight starts at a line beginning `Highlight:`, and a note at `Sticky notes:`.** The file has no other structure. A sticky note belongs to the highlight before it, as all 298 do. A highlight that itself contains such a line is split in two, without losing text. Dates are UTC and tags are separated by commas; both were checked against the bookmark file. This is used only for the stored files.
 
 **What the source lacks is left empty.** An undated highlight does not take its bookmark's date. Each highlight's place in the file is kept in `original`, and the details pane falls back on it, because ids would otherwise give a random order.
 
@@ -66,8 +71,6 @@ The opening times were repeated on a real disk with the file cache cleared, and 
 
 ## Risks / Trade-offs
 
-- [The API does not work, is limited, or lacks highlights] -> The CSV route. Ask Diigo for a new CSV export now, as it also checks the API's completeness.
-- [The API returns less than the CSV] -> Compare the two. Nearly all highlights in the 2024 file should be in the download; explain any that are not before importing.
 - [`searchText` gets out of step] -> One writer, one transaction, and the test above.
 - [An import leaves out a page the user wants back] -> The preview lists it, and it can be saved again by hand.
 - [The database upgrade runs on the only live library] -> Back up first. The upgrade is one transaction and only adds a table.
@@ -75,7 +78,7 @@ The opening times were repeated on a real disk with the file cache cleared, and 
 
 ## Migration Plan
 
-1. Download from Diigo and keep the raw files.
+1. Keep the raw files from Diigo. The download is done.
 2. Back up, install the faster build in the everyday profile, back up again, and compare the two files.
 3. Restore that backup into a separate profile, import the highlights there, and compare the counts.
 4. Import in the everyday profile, and make and check another backup.

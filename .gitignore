@@ -7,3 +7,9 @@
 
 # Private exports used as import test data. raw/ may hold sign-in tokens. Never commit.
 /imports/
+
+# Product notes, kept on this computer only. Never commit.
+/docs/ignored/
+
+# Sign-in details for the Diigo script. Never commit.
+.env

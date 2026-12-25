@@ -2,11 +2,11 @@
 
 ## 1. Get the highlights out of Diigo
 
-- [ ] 1.1 Write a trial script that asks for the user name, API key, and password, fetches a few bookmarks that have highlights, saves the responses in `imports/`, and prints only which fields they have, and verify with made-up responses that it never prints or stores the password or key
-- [ ] 1.2 With the user, run the trial, and record in design.md whether the API works, what it returns for each highlight and comment, and its limits; if it does not work, use the CSV for the rest of this change
-- [ ] 1.3 Extend the script to download everything, one request at a time, continuing after a stop, and verify with a made-up server that a stopped download ends up complete and without repeats
-- [ ] 1.4 With the user, download everything, and verify the number of highlights against the CSV, explaining any highlight that is only in the CSV
-- [ ] 1.5 Convert the saved responses, or the CSV, into an import file with content-based ids and each highlight's place, and verify with made-up data covering markup, comments, repeats, empty highlights, and one fixed id
+- [x] 1.1 Write a script that reads the user name, API key, and password from a git-ignored `.env` and saves the responses in `imports/`, and verify with made-up responses that it never prints or stores the password or key
+- [x] 1.2 With the user, try it on a few bookmarks, and record in design.md whether the API works, what it returns for each highlight and comment, and its limits
+- [x] 1.3 Extend the script to download everything, one request at a time, continuing after a stop, and verify with a made-up server that a stopped download ends up complete and without repeats
+- [x] 1.4 With the user, download everything, and verify the number of highlights against the CSV, explaining any highlight that is only in the CSV
+- [ ] 1.5 Convert the saved responses, with the CSV for the files stored on Diigo, into an import file with content-based ids and each highlight's place, and verify with made-up data covering markup, comments, repeats, empty highlights, and one fixed id
 
 ## 2. Safety fixes
 
@@ -35,7 +35,3 @@
 - [ ] 5.2 Restore that backup into a separate profile, import the real file, and verify the counts against the file, that no page lost anything, and the time limits
 - [ ] 5.3 With the user, import in the everyday profile, back up, and verify the backup against 5.2
 - [ ] 5.4 Verify that no file to be committed has anything from `imports/`, a password, or an API key
-
-## Workflow follow-up
-
-- Archive `mvp-local-library` before this change, because this change modifies its specs.

@@ -2,11 +2,11 @@
 
 ## Why
 
-The user's Diigo highlights, about 239,500 on 35,500 pages, exist only on Diigo, a hosted service in maintenance mode. The bookmark file that was imported does not hold them. Bringing them in makes the library about 19 times larger in highlights, and at that size the extension opens slowly, freezes during its daily backup, and uses too much memory.
+The user's Diigo highlights, about 245,600 on 36,800 pages, exist only on Diigo, a hosted service in maintenance mode. The bookmark file that was imported does not hold them. Bringing them in makes the library about 19 times larger in highlights, and at that size the extension opens slowly, freezes during its daily backup, and uses too much memory.
 
 ## What Changes
 
-- Get the highlights out of Diigo with a script that the user runs, from Diigo's API if it works for the account, or else from its CSV export, into one file that the extension can import.
+- Get the highlights out of Diigo with a script that the user runs, from Diigo's API, with its CSV export for the files stored on Diigo that the API leaves out, into one file that the extension can import.
 - Import that file: highlights and their comments attach to the pages already saved, and importing a newer file adds only what is new.
 - Any import leaves out pages that the user deleted, or moved to another address, and lists them. Until now an import brought them back.
 - The library page no longer loads every highlight. It loads the text to search, and reads highlights when it shows them.
@@ -16,7 +16,7 @@ The user's Diigo highlights, about 239,500 on 35,500 pages, exist only on Diigo,
 
 Out of scope: reading Diigo's CSV or calling its API inside the extension, a record of where a moved page went, faster deletion of collections, less memory while restoring, repairing the search text automatically, and anything for PDFs, sync, or drawing highlights on pages.
 
-This change follows `mvp-local-library`, whose specs it modifies. Archive that change first.
+This change modifies the specs of `mvp-local-library`, which is archived in `openspec/changes/archive/2026-12-24-mvp-local-library`.
 
 ## Capabilities
 
