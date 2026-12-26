@@ -25,9 +25,15 @@ export function detailsPane(o: {
       await announceChange(keys);
       editing = false;
       await o.onChanged(keys, show);
+      refocus();
     } catch (error) {
       problem.textContent = explain(error, doing);
     }
+  }
+
+  /** After the user's own action replaced the focused control. Otherwise a keyboard user starts again at the top of the page. */
+  function refocus() {
+    if (document.activeElement === document.body) o.pane.querySelector<HTMLElement>('button.primary')?.focus();
   }
 
   function show(item: Item | undefined) {
@@ -96,7 +102,7 @@ export function detailsPane(o: {
           const key = await o.library.editPage(page.key, await form.changes());
           return { keys: [page.key, key], show: key };
         }), 'primary'),
-        button('Cancel', () => show(item))),
+        button('Cancel', () => { show(item); refocus(); })),
     );
     form.node.querySelector('input')?.focus();
   }

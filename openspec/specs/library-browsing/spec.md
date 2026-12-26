@@ -61,6 +61,21 @@ The system SHALL show all details of a selected item, including its highlights a
 - **WHEN** the user selects an item that has a preview image link
 - **THEN** no request is made to that address
 
+### Requirement: Redrawing does not interrupt the user
+When the user's own action on the library page replaces the control that has the keyboard focus, the system SHALL move the focus to a related control. When another page is saved elsewhere, the system SHALL keep the focus, any open question, and any text being typed.
+
+#### Scenario: Mark as read by keyboard
+- **WHEN** the user marks an item as read using the keyboard
+- **THEN** the focus is on the button that returns it to the inbox
+
+#### Scenario: Page saved elsewhere
+- **WHEN** a page is saved from another tab while the user types a new collection's name
+- **THEN** the typed text is still there
+
+#### Scenario: Page saved elsewhere while a question is open
+- **WHEN** the user is asked whether to delete a page, and another page is saved from another tab
+- **THEN** the question is still open, with the focus where it was
+
 ### Requirement: Collections
 The user SHALL be able to create, rename, and delete collections and place an item in any number of them. Deleting a collection MUST NOT delete its items.
 

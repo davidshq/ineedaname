@@ -18,6 +18,7 @@
 - [ ] 3.1 Extend the made-up library generator to the shape of the real highlights, with no text from `imports/`, and verify its totals and share of markup against the figures in design.md
 - [ ] 3.2 Add the `searchText` table, the one function that writes it, and database version 3, and verify with unit tests that it matches the highlights after each kind of change, and with a browser test that a full-size upgrade completes or changes nothing
 - [ ] 3.3 Load the library page from pages and `searchText`, and read highlights when shown, and verify that the existing search, filter, and collection tests pass and that a slow read never puts a highlight on the wrong row
+  - In the same change, make Cancel in the edit form show the page's current details. It shows those from when the form was opened, so a page marked as read elsewhere meanwhile still offers Mark as read. Verify with a browser test
 - [ ] 3.4 Stop loading highlights for the bookmark export and the restore question, and verify that both still give the same result
 - [ ] 3.5 Build backups in a worker, in batches, and verify that versions 1 and 2 still restore, that a full-size round trip is identical, that a page saved during a backup leaves a consistent file, and that peak memory is under 1.5 GB
 - [ ] 3.6 Verify the limits in the `library-browsing` and `library-backup` specs with browser tests at 60,000 pages and 250,000 highlights, including a backup due at startup

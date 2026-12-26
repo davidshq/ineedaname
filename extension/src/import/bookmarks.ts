@@ -8,9 +8,8 @@
 import { decodeEntities } from './text';
 import type { ImportEntry } from './plan';
 
-const ATTRIBUTES = 'HREF|ADD_DATE|LAST_VISIT|LAST_MODIFIED|PRIVATE|TAGS|ICON|ICON_URI|SHORTCUTURL|LAST_CHARSET|FEEDURL|WEBSLICE|PERSONAL_TOOLBAR_FOLDER|UNFILED_BOOKMARKS_FOLDER|TOREAD|ID';
-/** A value runs to the quote that is followed by another known attribute, or by the end of the tag. */
-const ATTRIBUTE = new RegExp(`(${ATTRIBUTES})="(.*?)"(?=\\s+(?:${ATTRIBUTES})=|\\s*$)`, 'gis');
+/** A value runs to the quote that is followed by another attribute, or by the end of the tag. */
+const ATTRIBUTE = /([a-z][\w-]*)="(.*?)"(?=\s+[a-z][\w-]*="|\s*$)/gis;
 const TOKEN = /<DT>\s*<A\s([^>]*)>(.*?)<\/A>|<DT>\s*<H3([^>]*)>(.*?)<\/H3>|<DL>|<\/DL>|<DD>(.*?)(?=<DT>|<\/?DL>|$)/gis;
 
 export function isBookmarksFile(text: string): boolean {

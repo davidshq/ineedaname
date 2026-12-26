@@ -15,6 +15,9 @@ export interface BuiltBackup {
   change: number;
 }
 
+/** The file is whole, but not where it should be. It is left there, as the user may have chosen the place. */
+class MisplacedBackupError extends UserError {}
+
 interface DownloadState {
   id: number;
   filename: string;
@@ -102,7 +105,7 @@ export class BackupRunner {
       return { ok: true, path: done.filename };
     } catch (error) {
       const message = explain(error, 'making the backup');
-      await library.recordBackupFailure(message);
+      await library.recordBackupFailure(message, error instanceof MisplacedBackupError ? startedAt : null);
       return { ok: false, error: message };
     }
   }
@@ -128,7 +131,7 @@ export class BackupRunner {
     }
     if (!item.exists || item.fileSize !== built.size) throw new UserError('The saved backup is incomplete.');
     if (!item.filename.replaceAll('\\', '/').endsWith(`/${filename}`)) {
-      throw new UserError(`The backup was saved as ${item.filename}, not in the ${BACKUP_FOLDER} folder. Check Chrome's download settings and any extension that renames downloads.`);
+      throw new MisplacedBackupError(`The backup was saved as ${item.filename}, not in the ${BACKUP_FOLDER} folder. Check Chrome's download settings and any extension that renames downloads.`);
     }
     return item;
   }

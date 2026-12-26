@@ -169,8 +169,9 @@ export class Library {
     return this.readMeta('settings', DEFAULT_SETTINGS);
   }
 
-  backupStatus(): Promise<BackupStatus> {
-    return this.readMeta('backup', NO_BACKUPS);
+  async backupStatus(): Promise<BackupStatus> {
+    // A status stored by an earlier version lacks the newer fields.
+    return { ...NO_BACKUPS, ...(await this.readMeta<Partial<BackupStatus>>('backup', {})) };
   }
 
   /** Counts changes ever made here. Equal values mean nothing changed in between. */
@@ -426,9 +427,10 @@ export class Library {
 
   // ---- backup bookkeeping (not a change to the library)
 
-  async recordBackupFailure(error: string): Promise<void> {
+  /** `misplacedAt` is when a whole file was saved in the wrong folder, if that was the failure. */
+  async recordBackupFailure(error: string, misplacedAt: number | null = null): Promise<void> {
     await this.db.transaction('rw', this.meta, async () => {
-      await this.writeMeta('backup', { ...(await this.backupStatus()), error });
+      await this.writeMeta('backup', { ...(await this.backupStatus()), error, misplacedAt });
     });
   }
 
@@ -441,6 +443,7 @@ export class Library {
         lastSuccessChange: done.change,
         lastSuccessPath: done.path,
         error: null,
+        misplacedAt: null,
       });
       const upToDate = (await this.changeCounter()) === done.change;
       await this.writeMeta('unsavedSince', upToDate ? null : done.startedAt);

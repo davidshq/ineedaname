@@ -13,6 +13,10 @@ The system SHALL import bookmark files in the standard HTML format, as written b
 - **WHEN** the user chooses any other file
 - **THEN** the system says which files it accepts and changes nothing
 
+#### Scenario: Unknown attributes
+- **WHEN** a bookmark file has attributes in double quotes that the system does not know
+- **THEN** they are ignored, and the address, tags, and other known values are read without them
+
 ### Requirement: Preview before import
 The system SHALL show, before anything changes, how many items are new, how many match saved pages, how many highlights will be added, and how many entries cannot be imported and why. It SHALL also name each kind of information in a Memex file that will not be imported, with the number of pages or highlights that have it.
 

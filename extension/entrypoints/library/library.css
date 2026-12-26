@@ -2,6 +2,7 @@
 
 body { height: 100vh; display: grid; grid-template-columns: 240px minmax(320px, 1fr) minmax(300px, 420px); background: var(--mist); }
 #nav { padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
+#nav .views { display: contents; }
 #nav .view { justify-content: space-between; gap: 10px; border: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
 #nav .view:hover { background: var(--mist-strong); }
 #nav .view[aria-current='true'] { background: var(--chosen); }

@@ -64,7 +64,7 @@ main.append(
   section('Restore', restorePanel(library, refreshSoon)),
   section('Import', importPanel(library, refreshSoon)),
   section('Export', el('div', {},
-    el('p', {}, 'Save your pages as a standard bookmark file that browsers and other bookmark tools can import. It does not include highlights or notes, so it is not a backup.'),
+    el('p', {}, 'Save your pages as a standard bookmark file that browsers and other bookmark tools can import. It does not include collections, highlights or notes, so it is not a backup.'),
     button('Export bookmarks', () => void exportBookmarks(exported)), exported)),
 );
 browser.runtime.onMessage.addListener((message: Message) => {

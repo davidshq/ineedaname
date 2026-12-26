@@ -27,7 +27,7 @@ const filters: Filters = {
 // ---- the list
 
 const search = el('input', { id: newId('search'), class: 'search', type: 'search', placeholder: 'Search titles, URLs, tags, authors, notes and highlights', value: filters.query });
-const heading = el('h1', {}, 'Everything');
+const heading = el('h1', { tabindex: -1 }, 'Everything');
 const collectionTools = el('div', { class: 'row' });
 const resultCount = el('div', { role: 'status', class: 'soft' });
 const empty = el('div', { class: 'empty', hidden: true });
@@ -62,14 +62,18 @@ const details = detailsPane({
   async onChanged(keys, show) {
     chosen = show;
     await reload(keys);
+    if (show === null) focusList();
   },
   onClose() {
     chosen = null;
     list.mark(null);
     details.show(undefined);
-    list.node.focus();
+    focusList();
   },
 });
+
+/** For when the focused control is gone. An empty list is hidden, so it cannot take the focus. */
+const focusList = () => (list.node.hidden ? search : list.node).focus();
 
 search.addEventListener('input', () => { filters.query = search.value; find(true); });
 state.addEventListener('change', () => { filters.state = state.value as Filters['state']; find(true); });
@@ -105,28 +109,45 @@ function find(toTop: boolean) {
 
 const sameView = (a: View, b: View) => a.kind === b.kind && (a.kind !== 'collection' || b.kind !== 'collection' || a.id === b.id);
 
+// Only the views are redrawn, so a name being typed below them is kept.
+const views = el('div', { class: 'views' });
+let viewButtons: { view: View; button: HTMLButtonElement }[] = [];
+const createProblem = el('div', { role: 'alert', class: 'problem' });
+const newName = el('input', { type: 'text', 'aria-label': 'New collection name', placeholder: 'New collection' });
+const create = el('form', {}, newName, el('button', { type: 'submit' }, 'Add'));
+create.addEventListener('submit', (e) => {
+  e.preventDefault();
+  void changeCollections(createProblem, 'creating the collection', async () => {
+    await library.createCollection(newName.value);
+    newName.value = '';
+  });
+});
+newName.addEventListener('input', () => { createProblem.textContent = ''; });
+nav.append(views, create, createProblem,
+  el('div', { class: 'foot' }, backup.status, el('a', { href: '/options.html' }, 'Settings, import and restore')));
+
+function markView() {
+  for (const { view, button } of viewButtons) button.setAttribute('aria-current', String(sameView(view, filters.view)));
+}
+
 function openView(view: View) {
   filters.view = view;
-  drawNav();
+  markView();
+  drawHeading();
   find(true);
 }
 
 function drawNav() {
   const counts = index.viewCounts();
-  const problem = el('div', { role: 'alert', class: 'problem' });
+  const focused = viewButtons.find(({ button }) => button === document.activeElement)?.view;
+  viewButtons = [];
   const link = (label: string, n: number, view: View) => {
     const b = button('', () => openView(view));
     b.className = 'view';
     b.append(el('span', {}, label), el('span', { class: 'count' }, n.toLocaleString()));
-    b.setAttribute('aria-current', String(sameView(view, filters.view)));
+    viewButtons.push({ view, button: b });
     return b;
   };
-  const name = el('input', { type: 'text', 'aria-label': 'New collection name', placeholder: 'New collection' });
-  const create = el('form', {}, name, el('button', { type: 'submit' }, 'Add'));
-  create.addEventListener('submit', (e) => {
-    e.preventDefault();
-    void changeCollections(problem, 'creating the collection', async () => { await library.createCollection(name.value); });
-  });
   // Nested lists, so that screen readers announce the levels too.
   const inside = childrenOf(index.collections);
   const branch = (parent: string | null): HTMLElement | '' => {
@@ -134,16 +155,19 @@ function drawNav() {
     return children.length === 0 ? '' : el('ul', parent === null ? { 'aria-label': 'Collections' } : {}, ...children.map((c) =>
       el('li', {}, link(c.name, counts.collections.get(c.id) ?? 0, { kind: 'collection', id: c.id }), branch(c.id))));
   };
-  nav.replaceChildren(
+  views.replaceChildren(
     link('Inbox', counts.inbox, { kind: 'inbox' }),
     link('Everything', counts.all, { kind: 'all' }),
     el('h2', {}, 'Collections'),
     branch(null),
-    create,
-    problem,
-    el('div', { class: 'foot' }, backup.status, el('a', { href: '/options.html' }, 'Settings, import and restore')),
   );
+  markView();
+  if (focused) viewButtons.find(({ view }) => sameView(view, focused))?.button.focus();
+}
+
+function cancelTool() {
   drawHeading();
+  collectionTools.querySelector('button')?.focus();
 }
 
 function drawHeading() {
@@ -151,7 +175,8 @@ function drawHeading() {
   const collection = view.kind === 'collection' ? index.collections.find((c) => c.id === view.id) : undefined;
   if (view.kind === 'collection' && !collection) {
     filters.view = { kind: 'all' };
-    drawNav();
+    markView();
+    drawHeading();
     return;
   }
   const title = view.kind === 'inbox' ? 'Inbox' : (collection?.name ?? 'Everything');
@@ -163,7 +188,7 @@ function drawHeading() {
   collectionTools.append(
     button('Rename', () => {
       const name = el('input', { type: 'text', 'aria-label': 'Collection name', value: collection.name });
-      const form = el('form', { class: 'row' }, name, el('button', { type: 'submit', class: 'primary' }, 'Rename'), button('Cancel', drawHeading));
+      const form = el('form', { class: 'row' }, name, el('button', { type: 'submit', class: 'primary' }, 'Rename'), button('Cancel', cancelTool));
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         void changeCollections(problem, 'renaming the collection', () => library.renameCollection(collection.id, name.value));
@@ -201,7 +226,7 @@ function moveForm(collection: CollectionRecord, problem: HTMLElement): HTMLEleme
     el('option', { value: '' }, 'None (top level)'),
     ...choices.map((c) => el('option', { value: c.id, selected: c.id === current }, c.label)));
   const form = el('form', { class: 'row' },
-    el('label', { for: select.id }, 'Inside'), select, el('button', { type: 'submit', class: 'primary' }, 'Move'), button('Cancel', drawHeading));
+    el('label', { for: select.id }, 'Inside'), select, el('button', { type: 'submit', class: 'primary' }, 'Move'), button('Cancel', cancelTool));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     void changeCollections(problem, 'moving the collection', () => library.moveCollection(collection.id, select.value || null));
@@ -210,10 +235,13 @@ function moveForm(collection: CollectionRecord, problem: HTMLElement): HTMLEleme
 }
 
 async function changeCollections(problem: HTMLElement, doing: string, work: () => Promise<void>) {
+  problem.textContent = '';
   try {
     await work();
     await announceChange(null);
     await reload(null);
+    // The form or button that was used is gone.
+    if (document.activeElement === document.body) heading.focus();
   } catch (error) {
     problem.textContent = explain(error, doing);
   }
@@ -230,10 +258,13 @@ async function reload(keys: string[] | null) {
   }
   [index.collections, tagCounts] = await Promise.all([library.listCollections(), library.tagCounts()]);
   drawNav();
+  // Saving a page changes no collection, so a form open in the heading is kept.
+  if (keys === null) drawHeading();
   find(false);
   list.mark(chosen);
-  // Never replace a form the user is filling in.
-  if (!details.isEditing()) details.show(chosen === null ? undefined : index.get(chosen));
+  // Never replace a form the user is filling in, or redraw a page that did not change.
+  const isUnchanged = keys !== null && chosen !== null && !keys.includes(chosen);
+  if (!details.isEditing() && !isUnchanged) details.show(chosen === null ? undefined : index.get(chosen));
   await backup.refresh();
 }
 

@@ -252,3 +252,83 @@ test('warns after three days of changes without a backup', async ({ context }) =
   await page.goto(url('library.html'));
   await expect(page.getByRole('alert').filter({ hasText: 'not in any backup' })).toBeVisible();
 });
+
+test('keeps the keyboard focus when what had it is redrawn', async ({ context }) => {
+  await savePage(context, 'https://example.com/a');
+  const page = await open(context, 'library.html');
+  await expect(items(page)).toHaveCount(1);
+  const press = async (name: string | RegExp) => {
+    await page.getByRole('button', { name, exact: true }).focus();
+    await page.keyboard.press('Enter');
+  };
+  await press(/^Inbox/);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Inbox/ })).toBeFocused();
+  await items(page).first().click();
+  await press('Mark as read');
+  await expect(page.getByRole('button', { name: 'Move to inbox' })).toBeFocused();
+  await press('Edit');
+  await expect(page.getByLabel('Title')).toBeFocused();
+  await press('Cancel');
+  await expect(page.getByRole('button', { name: 'Move to inbox' })).toBeFocused();
+
+  await page.getByLabel('New collection name').press('Enter');
+  await expect(page.getByText('Give the collection a name.')).toBeVisible();
+  await page.getByLabel('New collection name').fill('Recipes');
+  await expect(page.getByText('Give the collection a name.')).toBeHidden();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('New collection name')).toHaveValue('');
+  await expect(page.getByLabel('New collection name')).toBeFocused();
+  await press(/^Recipes/);
+  await press('Rename');
+  await press('Cancel');
+  await expect(page.getByRole('button', { name: 'Rename' })).toBeFocused();
+  await press('Delete collection');
+  await page.getByRole('main').getByRole('button', { name: 'Delete', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Everything' })).toBeFocused();
+
+  const deletePage = page.getByRole('complementary').getByRole('button', { name: 'Delete', exact: true });
+  await deletePage.press('Enter');
+  await expect(page.getByText('Delete this page?')).toBeVisible();
+  await deletePage.press('Enter');
+  await expect(page.getByText('Nothing saved yet.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('searchbox')).toBeFocused();
+});
+
+test('a new collection name being typed survives a save made elsewhere', async ({ context }) => {
+  const page = await open(context, 'library.html');
+  await expect(page.getByText('Nothing saved yet.', { exact: false })).toBeVisible();
+  await page.getByLabel('New collection name').fill('Half typed');
+  await savePage(context, 'https://example.com/a');
+  await expect(items(page)).toHaveCount(1);
+  await expect(page.getByLabel('New collection name')).toHaveValue('Half typed');
+});
+
+test('a question about deleting a page stays open when another page is saved elsewhere', async ({ context }) => {
+  await savePage(context, 'https://example.com/a');
+  const page = await open(context, 'library.html');
+  await items(page).first().click();
+  const details = page.getByRole('complementary');
+  await details.getByRole('button', { name: 'Delete', exact: true }).press('Enter');
+  await expect(details.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await savePage(context, 'https://example.com/b');
+  await expect(items(page)).toHaveCount(2);
+  await expect(details.getByText('Delete this page?')).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Cancel' })).toBeFocused();
+});
+
+test('a collection being renamed is left alone when a page is saved elsewhere', async ({ context }) => {
+  const page = await open(context, 'library.html');
+  await page.getByLabel('New collection name').fill('Recipes');
+  await page.getByLabel('New collection name').press('Enter');
+  await page.getByRole('button', { name: /^Recipes/ }).click();
+  await page.getByRole('button', { name: 'Rename' }).click();
+  const name = page.getByLabel('Collection name', { exact: true });
+  await name.fill('Half typed');
+  await savePage(context, 'https://example.com/a');
+  await expect(page.getByRole('button', { name: /^Inbox/ })).toContainText('1');
+  await expect(name).toHaveValue('Half typed');
+  await expect(name).toBeFocused();
+  await name.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Half typed' })).toBeFocused();
+});

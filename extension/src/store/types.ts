@@ -103,6 +103,8 @@ export interface BackupStatus {
   lastSuccessPath: string | null;
   /** Why the latest attempt failed, or null if it succeeded. */
   error: string | null;
+  /** When the latest attempt saved a whole file in the wrong folder, or null if it did not. */
+  misplacedAt: number | null;
   autoFiles: AutoBackupFile[];
 }
 
@@ -111,5 +113,6 @@ export const NO_BACKUPS: BackupStatus = {
   lastSuccessChange: 0,
   lastSuccessPath: null,
   error: null,
+  misplacedAt: null,
   autoFiles: [],
 };

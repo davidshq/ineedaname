@@ -57,7 +57,8 @@ or sync that folder to keep backups somewhere other than this computer.
 
 - Backups are not encrypted, and they include private pages and notes.
 - If Chrome's "Ask where to save each file before downloading" is on, backups may wait for an answer. A failed
-  or misplaced backup shows a warning in the library.
+  or misplaced backup shows a warning in the library. A misplaced file is left where it is, and the next automatic
+  try is a day later.
 - Clearing Chrome's download history leaves the files in place, but the extension can then no longer delete the
   old automatic ones.
 

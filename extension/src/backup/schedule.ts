@@ -7,10 +7,13 @@ export const WARN_AFTER = 3 * DAY;
 /** Whether an automatic backup should run now. Checked hourly and when the browser starts. */
 export function isBackupDue(o: { autoBackup: boolean; status: BackupStatus; change: number; now: number }): boolean {
   if (!o.autoBackup || o.change === o.status.lastSuccessChange) return false;
-  if (o.status.lastSuccessAt === null) return true;
-  const age = o.now - o.status.lastSuccessAt;
-  // A last backup in the future means the clock was wrong then, so its real age is unknown.
-  return age < 0 || age >= DAY;
+  // A misplaced file is still a copy of the library, so trying again each hour would pile copies up.
+  return isDayOld(o.status.lastSuccessAt, o.now) && isDayOld(o.status.misplacedAt, o.now);
+}
+
+/** True for a time in the future too: the clock was wrong then, so its real age is unknown. */
+function isDayOld(at: number | null, now: number): boolean {
+  return at === null || now < at || now - at >= DAY;
 }
 
 export type BackupWarning = { kind: 'failed'; reason: string } | { kind: 'overdue'; since: number };

@@ -79,6 +79,30 @@ describe('when automatic backups run', () => {
     expect(await runner.runIfDue()).toBeNull();
   });
 
+  it('waits a day after a file was saved in the wrong folder, and leaves that file alone', async () => {
+    await change();
+    const original = files.set.bind(files);
+    files.set = (id, f) => original(id, { ...f, filename: `/home/u/Sorted/${id}.gz` });
+    for (let hour = 0; hour < 24; hour++) {
+      await runner.runIfDue();
+      now += HOUR;
+    }
+    expect(onDisk()).toEqual(['/home/u/Sorted/1.gz']);
+    expect(await library.backupStatus()).toMatchObject({ error: expect.stringContaining(BACKUP_FOLDER) });
+    files.set = original;
+    expect(await runner.runIfDue()).toMatchObject({ ok: true });
+    expect(await library.backupStatus()).toMatchObject({ error: null, misplacedAt: null });
+  });
+
+  it('tries again at the next check after any other failure', async () => {
+    await change();
+    outcome = { state: 'interrupted', error: 'FILE_NO_SPACE' };
+    expect(await runner.runIfDue()).toMatchObject({ ok: false });
+    now += HOUR;
+    outcome = { state: 'complete' };
+    expect(await runner.runIfDue()).toMatchObject({ ok: true });
+  });
+
   it('does not run when turned off', async () => {
     await library.updateSettings({ autoBackup: false });
     await change();
@@ -164,7 +188,7 @@ describe('failures are noticed', () => {
   });
 
   it('warns after three days of changes with no backup', () => {
-    const status = { lastSuccessAt: null, lastSuccessChange: 0, lastSuccessPath: null, error: null, autoFiles: [] };
+    const status = { lastSuccessAt: null, lastSuccessChange: 0, lastSuccessPath: null, error: null, misplacedAt: null, autoFiles: [] };
     expect(backupWarning({ status, unsavedSince: now, now: now + 3 * DAY - 1 })).toBeNull();
     expect(backupWarning({ status, unsavedSince: now, now: now + 3 * DAY })).toMatchObject({ kind: 'overdue' });
     expect(backupWarning({ status, unsavedSince: null, now: now + 30 * DAY })).toBeNull();

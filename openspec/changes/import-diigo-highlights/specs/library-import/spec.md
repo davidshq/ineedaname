@@ -51,3 +51,7 @@ The system SHALL import bookmark files in the standard HTML format, as written b
 #### Scenario: Unsupported file
 - **WHEN** the user chooses any other file
 - **THEN** the system says which files it accepts and changes nothing
+
+#### Scenario: Unknown attributes
+- **WHEN** a bookmark file has attributes in double quotes that the system does not know
+- **THEN** they are ignored, and the address, tags, and other known values are read without them

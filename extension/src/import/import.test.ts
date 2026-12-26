@@ -80,6 +80,11 @@ describe('bookmark files', () => {
     expect(blank?.url).toBe('');
   });
 
+  it('reads files from other tools, whose attributes it does not know', () => {
+    const [page] = readBookmarks('<DT><A HREF="https://example.com/a" TARGET="_blank" TAGS="x,y" DATA-COVER="https://example.com/c.png">A &constructor; B</A>');
+    expect(page).toMatchObject({ url: 'https://example.com/a', tags: ['x', 'y'], title: 'A &constructor; B' });
+  });
+
   it('turns browser folders into collections named by their path', () => {
     const got = readBookmarks(CHROME).map((e) => [e.title, e.collections, e.private]);
     expect(got).toEqual([

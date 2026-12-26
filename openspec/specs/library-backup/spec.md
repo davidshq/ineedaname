@@ -39,6 +39,14 @@ When automatic backup is on, the system SHALL create a backup once a day if the 
 - **WHEN** the library changed and the last backup is dated in the future
 - **THEN** a backup is created without waiting for that date
 
+#### Scenario: File saved in the wrong folder
+- **WHEN** a backup is saved whole, but outside the backup folder
+- **THEN** the failure is shown, the file is left alone, and the next automatic attempt is a day later
+
+#### Scenario: Any other failure
+- **WHEN** an automatic backup fails without leaving a whole file
+- **THEN** it is tried again at the next hourly check
+
 ### Requirement: Predictable location
 Backups SHALL be saved in one named folder inside the browser's download folder, so that a cloud storage tool can be pointed at it.
 
@@ -91,7 +99,7 @@ Restoring SHALL replace the library after the user confirms. If the library is n
 - **THEN** the previous library is still in place
 
 ### Requirement: Portable bookmark export
-The system SHALL export saved pages in the standard bookmark HTML format with titles, addresses, dates, tags, and descriptions, and say that highlights are not included.
+The system SHALL export saved pages in the standard bookmark HTML format with titles, addresses, dates, tags, and descriptions, and say that collections, highlights and notes are not included.
 
 #### Scenario: Use elsewhere
 - **WHEN** the exported file is imported into a browser
