@@ -6,7 +6,7 @@
 - [x] 1.2 With the user, try it on a few bookmarks, and record in design.md whether the API works, what it returns for each highlight and comment, and its limits
 - [x] 1.3 Extend the script to download everything, one request at a time, continuing after a stop, and verify with a made-up server that a stopped download ends up complete and without repeats
 - [x] 1.4 With the user, download everything, and verify the number of highlights against the CSV, explaining any highlight that is only in the CSV
-- [ ] 1.5 Convert the saved responses, with the CSV for the files stored on Diigo, into an import file with content-based ids and each highlight's place, and verify with made-up data covering markup, comments, repeats, empty highlights, and one fixed id
+- [x] 1.5 Convert the saved responses, with the CSV for the files stored on Diigo, into an import file with content-based ids and each highlight's place, and verify with made-up data covering markup, comments, repeats, empty highlights, and one fixed id
 
 ## 2. Safety fixes
 
@@ -15,7 +15,7 @@
 
 ## 3. Speed at 250,000 highlights
 
-- [ ] 3.1 Extend the made-up library generator to the shape of the real highlights, with no text from `imports/`, and verify its totals and share of markup against the figures in design.md
+- [x] 3.1 Extend the made-up library generator to the shape of the real highlights, with no text from `imports/`, and verify its totals and share of markup against the figures in design.md
 - [ ] 3.2 Add the `searchText` table, the one function that writes it, and database version 3, and verify with unit tests that it matches the highlights after each kind of change, and with a browser test that a full-size upgrade completes or changes nothing
 - [ ] 3.3 Load the library page from pages and `searchText`, and read highlights when shown, and verify that the existing search, filter, and collection tests pass and that a slow read never puts a highlight on the wrong row
   - In the same change, make Cancel in the edit form show the page's current details. It shows those from when the form was opened, so a page marked as read elsewhere meanwhile still offers Mark as read. Verify with a browser test
@@ -26,7 +26,7 @@
 ## 4. Import
 
 - [ ] 4.1 Leave out addresses that have a deletion record, for every kind of file, and list them in the preview and summary, and verify with tests that a deleted page stays deleted and a moved page is not duplicated
-- [ ] 4.2 Read the new file format with its source, fill empty notes of known highlights, and verify each scenario of "Diigo highlights" and "Import a newer file" with made-up files, and that Memex files import as before
+- [ ] 4.2 Read the new file format with its source, fill empty notes of known highlights, show highlights with entities but no tags, or with a cut-off tag, as plain text, put pages marked for the inbox there and say how many in the preview, and verify each scenario of "Diigo highlights", "Import a newer file" and "Imports skip the inbox" with made-up files, and that Memex files import as before
 - [ ] 4.3 List undated highlights in file order in the details pane, and verify with a browser test
 - [ ] 4.4 Update `extension/README.md` for the script, the new file, pages that are left out, and the size of backups, and verify it against the finished build
 

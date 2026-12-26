@@ -7,7 +7,7 @@ The user's Diigo highlights, about 245,600 on 36,800 pages, exist only on Diigo,
 ## What Changes
 
 - Get the highlights out of Diigo with a script that the user runs, from Diigo's API, with its CSV export for the files stored on Diigo that the API leaves out, into one file that the extension can import.
-- Import that file: highlights and their comments attach to the pages already saved, and importing a newer file adds only what is new.
+- Import that file: highlights and their comments attach to the pages already saved, and importing a newer file adds only what is new. Pages marked as read later in Diigo go to the inbox, as the one exception to imports skipping it.
 - Any import leaves out pages that the user deleted, or moved to another address, and lists them. Until now an import brought them back.
 - The library page no longer loads every highlight. It loads the text to search, and reads highlights when it shows them.
 - Backups are built in the background, so that open pages keep working.
@@ -26,7 +26,7 @@ None.
 
 ### Modified Capabilities
 
-- `library-import`: accepts the Diigo highlights file, and leaves out pages that the user deleted or moved.
+- `library-import`: accepts the Diigo highlights file, puts pages marked as read later in the inbox, and leaves out pages that the user deleted or moved.
 - `library-browsing`: stays fast with 250,000 highlights and while a backup is made, and lists undated highlights in their original order.
 - `library-backup`: does not freeze open pages, and restores backups whatever the computer's clock said when they were made.
 

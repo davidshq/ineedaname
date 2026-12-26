@@ -25,6 +25,22 @@ Measured in Chromium on the development computer with 57,048 pages and made-up h
 
 The opening times were repeated on a real disk with the file cache cleared, and held.
 
+The shape of the real highlights, measured on the converted file on 2026-12-26, and what `makeFullLibrary` in `extension/tests/support/generate.ts` makes with made-up words:
+
+| | Real | Made up |
+| --- | --- | --- |
+| Highlights from Diigo | 244,794 | 250,689 |
+| Pages with highlights | 36,764 | 36,764 |
+| Highlights on a page: middle, 99 of 100, most | 3, 50, 545 | the same curve |
+| With markup | 63.9% | 64% |
+| Plain text, in characters | 65.0 million | 66.8 million |
+| As Diigo gave it, in characters | 101.8 million | 105.8 million |
+| Longest text, longest with markup | 42,572 and 65,535 | the same curve |
+| With characters that take two bytes in memory | 29% | 29% |
+| Size of the text when compressed | 37% | 34% |
+
+The library will have about 258,300 highlights in all, and the made-up one has 264,189. The limits in the specs, at 250,000, are checked with that one. Nothing was added to Diigo after the download, so it is final. Three highlights are exactly 65,535 characters long, so Diigo probably cut them off.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -43,11 +59,17 @@ The opening times were repeated on a real disk with the file cache cleared, and 
 
 **The script reads the Diigo user name, password, and API key from `.env`,** in the root of the repo, which git ignores. It never takes them as arguments, prints them, or writes them anywhere. The file is outside `extension/`, where the build tool would load it. Requests are made one at a time, with a pause between them, and a stopped download continues where it left off.
 
-**The API's answers are the source, and the CSV fills in the 81 stored files.** Their highlights have no dates. The answers have 4 addresses twice and 680 exact repeats of a highlight on one page.
+**The API's answers are the source, and the CSV fills in the 81 stored files.** Their highlights have no dates. The answers have 4 addresses twice. Only pages with highlights or a "read later" mark are converted, because the bookmark file has the rest.
 
 **The file is `library.json` with a named source.** The Memex layout already holds pages, highlights, notes, dates, and markup. A new format name, `ineedaname-import`, adds a `source`, and that source replaces the fixed `memex` in highlight ids. Old Memex files are read as before.
 
-**Highlight ids come from the content.** The script makes each id from a SHA-256 of the page key and the highlight's text as Diigo gave it, with runs of spaces made one. A later download then adds only what is new. Exact repeats on one page become one highlight, and the script reports how many.
+**Highlight ids come from the content.** The script makes each id from a SHA-256 of the page key and the highlight's text as Diigo gave it, with runs of spaces made one. A later download then adds only what is new. Exact repeats on one page become one highlight, with the earliest date and every different comment, and the script reports how many. A highlight without text gets its id from its comment, so that separate comments stay apart; one with neither is left out and counted. The way ids are made must never change, or every highlight would be imported again.
+
+**The file differs from `library.json` in three fields.** A page has `private` when Diigo says whether it is, because a page that is new to the library could otherwise arrive as not private. A highlight has its place on the page in `original`. A page has `inbox` when Diigo has it as "read later". A highlight's `edited`, which `library.json` has too, is the date of its latest comment.
+
+**Pages marked as read later go to the inbox.** The inbox replaces Diigo's Read Later. The bookmark file did not have the mark, so these pages came in as read, and the import moves them. One that the user has read since goes back to the inbox if the file is imported again. That is accepted for 27 pages, and the preview says how many will move.
+
+**The result of the conversion, 2026-12-26:** 245,586 highlights read, 781 repeats made one, 11 empty ones left out, and 244,794 written, 304 with a note and 2,493 undated. The file has 36,784 bookmarks: 36,764 with highlights, and 20 that are only marked as read later, out of 27 with that mark. The file is 155 MB. Most highlights hold markup, and 4,703 without tags hold entities such as `&amp;`, which the Memex reader would show as they are. Another 166 have something like a tag that the Memex reader does not take for markup, probably because some were cut off. Task 4.2 has to handle both.
 
 **In the CSV, a highlight starts at a line beginning `Highlight:`, and a note at `Sticky notes:`.** The file has no other structure. A sticky note belongs to the highlight before it, as all 298 do. A highlight that itself contains such a line is split in two, without losing text. Dates are UTC and tags are separated by commas; both were checked against the bookmark file. This is used only for the stored files.
 

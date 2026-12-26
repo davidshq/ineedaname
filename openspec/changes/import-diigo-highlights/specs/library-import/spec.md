@@ -55,3 +55,14 @@ The system SHALL import bookmark files in the standard HTML format, as written b
 #### Scenario: Unknown attributes
 - **WHEN** a bookmark file has attributes in double quotes that the system does not know
 - **THEN** they are ignored, and the address, tags, and other known values are read without them
+
+### Requirement: Imports skip the inbox
+Imported items SHALL be marked as read and MUST NOT enter the inbox, and an existing item's inbox state MUST NOT change. The exception is a page that the file marks for the inbox: it SHALL be put in the inbox, whether it is new or already in the library. The preview SHALL say how many pages will be put there.
+
+#### Scenario: Large import
+- **WHEN** thousands of bookmarks without an inbox mark are imported
+- **THEN** the inbox count is unchanged
+
+#### Scenario: Marked as read later in Diigo
+- **WHEN** a Diigo file marks a page for the inbox, and the library has that page as read
+- **THEN** the preview counts it, and the import puts it in the inbox
