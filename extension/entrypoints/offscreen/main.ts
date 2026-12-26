@@ -1,14 +1,21 @@
-import { writeBackup } from '../../src/backup/format';
+import type { BuildReply } from '../../src/backup/build';
 import type { BuiltBackup } from '../../src/backup/run';
 import { explain } from '../../src/errors';
 import type { Message } from '../../src/messages';
-import { Library } from '../../src/store/library';
 
-async function build(): Promise<BuiltBackup> {
-  const { change, ...data } = await new Library().snapshot();
-  const file = await writeBackup(data, Date.now());
-  // Freed when the worker closes this page.
-  return { url: URL.createObjectURL(file), size: file.size, change };
+async function build(): Promise<BuiltBackup | { error: string }> {
+  const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  try {
+    const built = await new Promise<BuildReply>((done, fail) => {
+      worker.onmessage = ({ data }: MessageEvent<BuildReply>) => done(data);
+      worker.onerror = (event) => fail(new Error(`The backup worker failed: ${event.message}`, { cause: event.error }));
+    });
+    if ('error' in built) return built;
+    // Made here, as an address made in the worker would end with it. Freed when the service worker closes this page.
+    return { url: URL.createObjectURL(built.file), size: built.file.size, change: built.change };
+  } finally {
+    worker.terminate();
+  }
 }
 
 browser.runtime.onMessage.addListener((message: Message, _sender, reply) => {

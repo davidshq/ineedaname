@@ -87,9 +87,20 @@ Measured after task 3.3 with the full-size made-up library: the library page ope
 
 **Export and the restore question stop loading highlights.** One needs only pages, the other only counts. Both use what the library page loads, and the number of highlights is the sum of the counts in `searchText`. That is more than they need, but it saves another way to read the library.
 
-**Backups are built in a worker, in batches.** The hidden page starts a dedicated worker that reads 5,000 records at a time. The batches are separate transactions, so if the change counter differs at the end, the backup starts again once and then fails with a message.
+**Backups are built in a worker, in batches.** The hidden page starts a dedicated worker that reads 5,000 records at a time. The batches are separate transactions, and each one also reads the change counter. If it differs from the first, the backup starts again once and then fails with a message.
 
-**The backup format stays the same.** The browser can only compute a SHA-256 of data held in one piece. Doing that in the worker should need about 1 GB, which has not been measured. If it needs more than 1.5 GB, use a checksum for each piece, as in the trial, and raise the format version.
+**The backup format stays the same.** The browser can only compute a SHA-256 of data held in one piece, and copies it to do so. A checksum for each piece, as in the trial, would need less memory but a new format version. It was to be used only if the worker needed more than 1.5 GB, and it does not.
+
+Measured after task 3.5 with the full-size made-up library, whose backup is 420 MB before compression:
+
+| | Before | In the worker |
+| --- | --- | --- |
+| Peak memory of the extension's process | 2.4 GB | 1.0 GB, or 1.1 GB when it starts again |
+| Peak memory of the whole browser | 3.5 GB | 1.3 GB, or 1.4 GB when it starts again |
+| Longest pause on an open page | 2.3 s | 10 to 20 ms |
+| Time | 11 s | 10 s, or 14 s when it starts again |
+
+The peak is about twice the size of the text, so it grows with the library. It would reach 1.5 GB at about 1.5 times this size. These are proportional shares of memory, read from the system every 25 ms, so the figures before are lower than the 4.1 GB in the first table, which was measured in another way.
 
 **Restoring accepts any stamp.** The clock code refuses stamps more than a year ahead, which protects a sync from one bad device. A user's own backup is not a stranger's data, so restoring sets the clock to the latest stamp in the file. This is done in the store; the shared clock file is unchanged.
 

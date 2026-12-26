@@ -3,7 +3,7 @@ import path from 'node:path';
 import { toBookmarksHtml } from '../../src/backup/bookmarks-html';
 import { openBackup, writeBackup } from '../../src/backup/format';
 import type { Snapshot } from '../../src/store/types';
-import { makeLibrary } from '../support/generate';
+import { makeFullLibrary, makeLibrary } from '../support/generate';
 import { backupFiles, expect, holdFiles, holdReads, open, restore, savePage, test, url } from './fixtures';
 
 const read = async (file: string) => (await openBackup(new Blob([fs.readFileSync(file)]))).data;
@@ -25,14 +25,19 @@ test('Back up now writes a complete file to the backup folder', async ({ context
 });
 
 test('a full-size library restores into an empty profile unchanged', async ({ context, profile }) => {
-  test.setTimeout(120_000);
-  const data = makeLibrary(60_000, 15_000);
+  test.setTimeout(180_000);
+  const data = makeFullLibrary();
   const options = await restore(context, data);
   await options.getByRole('button', { name: 'Back up now' }).click();
   await expect(options.getByText(/^Last backup: /)).toBeVisible({ timeout: 40_000 });
   const again = await read(backupFiles(profile)[0] ?? '');
-  // Not toEqual on the whole: a failure would print 60,000 records.
-  expect(JSON.stringify(byId(again)) === JSON.stringify(byId(data))).toBe(true);
+  // Not toEqual on the whole: a failure would print 300,000 records. One at a time, as all are near the longest possible string.
+  const [found, wanted] = [byId(again), byId(data)];
+  for (const table of ['pages', 'annotations', 'collections'] as const) {
+    expect(found[table]).toHaveLength(wanted[table].length);
+    expect(found[table].findIndex((row, i) => JSON.stringify(row) !== JSON.stringify(wanted[table][i]))).toBe(-1);
+  }
+  expect(found.settings).toEqual(wanted.settings);
 });
 
 test('restoring over a library backs it up first', async ({ context, profile }) => {

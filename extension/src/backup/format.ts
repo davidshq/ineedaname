@@ -59,22 +59,78 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function writeBackup(data: Snapshot, createdAt: number): Promise<Blob> {
-  const encoder = new TextEncoder();
-  const parts: Uint8Array<ArrayBuffer>[] = [];
-  const add = (rows: unknown[]) => parts.push(encoder.encode(rows.map((r) => JSON.stringify(r) + '\n').join('')));
+/** How much is compressed at a time. */
+const SLICE = 1024 * 1024;
 
-  const counts = liveCounts(data);
-  add([{ format: FORMAT, version: VERSION, keyVersion: KEY_VERSION, createdAt: new Date(createdAt).toISOString(), counts }]);
-  add([{ settings: data.settings }]);
-  for (const batch of batches(data.pages)) add(batch.map((page) => ({ page })));
-  for (const batch of batches(data.annotations)) add(batch.map((annotation) => ({ annotation })));
-  for (const batch of batches(data.collections)) add(batch.map((collection) => ({ collection })));
+/**
+ * Makes a backup file from records that are added in batches, so that they need not all be in memory at once.
+ * The text of the file does have to be: the browser can only make a checksum of data in one piece, and copies it
+ * to do so. The peak is therefore about twice the size of that text.
+ */
+export class BackupWriter {
+  private readonly encoder = new TextEncoder();
+  private readonly parts: Uint8Array<ArrayBuffer>[] = [];
+  private readonly counts: BackupCounts = { pages: 0, annotations: 0, collections: 0 };
 
-  const body = new Uint8Array(await new Blob(parts).arrayBuffer());
-  const end = encoder.encode(JSON.stringify({ end: true, sha256: await sha256(body) }) + '\n');
-  const zipped = new Blob([body, end]).stream().pipeThrough(new CompressionStream('gzip'));
-  return new Response(zipped, { headers: { 'content-type': 'application/gzip' } }).blob();
+  add({ settings, pages = [], annotations = [], collections = [] }: Partial<Snapshot>): void {
+    const live = liveCounts({ pages, annotations, collections });
+    this.counts.pages += live.pages;
+    this.counts.annotations += live.annotations;
+    this.counts.collections += live.collections;
+    if (settings) this.parts.push(this.lines([{ settings }]));
+    if (pages.length) this.parts.push(this.lines(pages.map((page) => ({ page }))));
+    if (annotations.length) this.parts.push(this.lines(annotations.map((annotation) => ({ annotation }))));
+    if (collections.length) this.parts.push(this.lines(collections.map((collection) => ({ collection }))));
+  }
+
+  /** The finished file. Nothing can be added after this. */
+  async finish(createdAt: number): Promise<Blob> {
+    // Made last, as only now the counts are known.
+    this.parts.unshift(this.lines([
+      { format: FORMAT, version: VERSION, keyVersion: KEY_VERSION, createdAt: new Date(createdAt).toISOString(), counts: this.counts },
+    ]));
+    const body = this.takeBody();
+    const end = this.lines([{ end: true, sha256: await sha256(body) }]);
+
+    const zip = new CompressionStream('gzip');
+    const file = new Response(zip.readable, { headers: { 'content-type': 'application/gzip' } }).blob();
+    const writer = zip.writable.getWriter();
+    const write = async () => {
+      // In slices, as a stream made from a Blob would first copy the whole body into one.
+      for (let at = 0; at < body.length; at += SLICE) await writer.write(body.subarray(at, at + SLICE));
+      await writer.write(end);
+      await writer.close();
+    };
+    return (await Promise.all([file, write()]))[0];
+  }
+
+  private lines(rows: unknown[]): Uint8Array<ArrayBuffer> {
+    // A copy, as Chrome itself also holds on to what encode returns, and takeBody could then not free it.
+    return this.encoder.encode(rows.map((r) => JSON.stringify(r) + '\n').join('')).slice();
+  }
+
+  /** Joins the parts, freeing each one as it is copied. */
+  private takeBody(): Uint8Array<ArrayBuffer> {
+    const body = new Uint8Array(this.parts.reduce((n, p) => n + p.length, 0));
+    let at = body.length;
+    for (let part = this.parts.pop(); part; part = this.parts.pop()) {
+      at -= part.length;
+      body.set(part, at);
+      // Frees it now. Otherwise most parts are still there when the checksum makes its copy, a third one.
+      part.buffer.transfer(0);
+    }
+    return body;
+  }
+}
+
+/** The same for a library that is already in memory. */
+export function writeBackup({ settings, pages, annotations, collections }: Snapshot, createdAt: number): Promise<Blob> {
+  const writer = new BackupWriter();
+  writer.add({ settings });
+  for (const batch of batches(pages)) writer.add({ pages: batch });
+  for (const batch of batches(annotations)) writer.add({ annotations: batch });
+  for (const batch of batches(collections)) writer.add({ collections: batch });
+  return writer.finish(createdAt);
 }
 
 /** Reads and fully checks a backup. Throws BackupFileError if it cannot be trusted. */

@@ -241,6 +241,34 @@ export class Library {
     });
   }
 
+  /**
+   * The same in batches, for a library that is too large to hold twice: first the settings, then the records of
+   * each table in the order of their keys. Returns the change counter that all of it was read at.
+   * Each batch is a transaction of its own, so the library can change in between. That throws LibraryChangedError,
+   * and what `take` was given before is then of no use.
+   */
+  async readInBatches(take: (rows: Partial<Snapshot>) => void, size = BATCH): Promise<number> {
+    const [settings, change] = await this.db.transaction('r', this.meta, () => Promise.all([this.settings(), this.changeCounter()]));
+    take({ settings });
+    const readAll = async <T>(table: Table<T, string>, keyOf: (row: T) => string, taken: (rows: T[]) => void) => {
+      for (let after: string | undefined; ; ) {
+        const from = after === undefined ? table.toCollection() : table.where(':id').above(after);
+        const rows = await this.db.transaction('r', table, this.meta, async () => {
+          if ((await this.changeCounter()) !== change) throw new LibraryChangedError();
+          return from.limit(size).toArray();
+        });
+        taken(rows);
+        const last = rows.at(-1);
+        if (last === undefined || rows.length < size) return;
+        after = keyOf(last);
+      }
+    };
+    await readAll(this.pages, (p) => p.key, (pages) => take({ pages }));
+    await readAll(this.annotations, (a) => a.id, (annotations) => take({ annotations }));
+    await readAll(this.collections, (c) => c.id, (collections) => take({ collections }));
+    return change;
+  }
+
   // ---- changing
 
   /** Saves a new page. Throws AlreadySavedError rather than touch an existing one. */

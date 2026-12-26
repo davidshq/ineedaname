@@ -4,7 +4,7 @@ import { makeLibrary } from '../../tests/support/generate';
 import { AlreadySavedError, CannotSaveError, Library, LibraryChangedError, type ImportChanges } from './library';
 import Dexie from 'dexie';
 import { compareStamps, formatStamp } from './hlc';
-import type { PageRecord } from './types';
+import { DEFAULT_SETTINGS, type PageRecord, type Snapshot } from './types';
 import { blankPageDetails } from './upgrade';
 
 const FIELDS = { url: 'https://example.com/a', title: 'A', description: '', tags: ['one'], collections: [], private: true };
@@ -232,6 +232,37 @@ describe('a library from before version 2', () => {
     expect(all.annotations).toEqual([{ ...old.annotation, collections: [], stamps: { quote: older, collections: older } }]);
     expect(all.collections).toEqual([{ ...old.collection, parent: null, stamps: { name: older, parent: older } }]);
     expect(all.change).toBe(7);
+  });
+});
+
+describe('reading in batches', () => {
+  async function readAll(size: number) {
+    const all: Snapshot = { pages: [], annotations: [], collections: [], settings: DEFAULT_SETTINGS };
+    const change = await library.readInBatches(({ pages = [], annotations = [], collections = [], settings }) => {
+      expect(Math.max(pages.length, annotations.length, collections.length)).toBeLessThanOrEqual(size);
+      all.pages.push(...pages);
+      all.annotations.push(...annotations);
+      all.collections.push(...collections);
+      if (settings) all.settings = settings;
+    }, size);
+    return { ...all, change };
+  }
+
+  it('gives the same as reading at once, deletion records included, wherever the batches end', async () => {
+    expect(await readAll(5)).toEqual(await library.snapshot());
+    await library.replaceAll({ ...makeLibrary(12, 30), settings: { privateByDefault: false, autoBackup: false } }, 0);
+    const [first] = (await library.snapshot()).pages;
+    await library.deletePage(first?.key ?? '');
+    const expected = await library.snapshot();
+    expect(expected.pages.filter((p) => p.deleted !== null)).toHaveLength(1);
+    for (const size of [1, 5, 6, 12, 100]) expect(await readAll(size)).toEqual(expected);
+  });
+
+  it('stops when the library changes in between', async () => {
+    await library.replaceAll(makeLibrary(12, 30), 0);
+    let saved: Promise<string> | undefined;
+    await expect(library.readInBatches(({ pages }) => { if (pages) saved ??= library.savePage(FIELDS); }, 5)).rejects.toThrow(LibraryChangedError);
+    await saved;
   });
 });
 

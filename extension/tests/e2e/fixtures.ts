@@ -117,10 +117,18 @@ export async function savePage(context: BrowserContext, address: string, fill?: 
 /** Fills the library through Restore, the way a user would. */
 export async function restore(context: BrowserContext, data: Snapshot): Promise<Page> {
   const options = await open(context, 'options.html');
-  const file = Buffer.from(await (await writeBackup(data, Date.now())).arrayBuffer());
-  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.jsonl.gz', mimeType: 'application/gzip', buffer: file });
-  await options.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(options.getByText(/^Restored /)).toBeVisible({ timeout: 40_000 });
+  // A file on disk, as Playwright takes no more than 50 MB from memory.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ineedaname-restore-'));
+  try {
+    const file = path.join(dir, 'b.jsonl.gz');
+    fs.writeFileSync(file, Buffer.from(await (await writeBackup(data, Date.now())).arrayBuffer()));
+    await options.getByLabel('Backup file to restore').setInputFiles(file);
+    // Checking a full-size file takes several seconds.
+    await options.getByRole('button', { name: 'Restore', exact: true }).click({ timeout: 40_000 });
+    await expect(options.getByText(/^Restored /)).toBeVisible({ timeout: 80_000 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   return options;
 }
 
