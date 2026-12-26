@@ -1,3 +1,4 @@
+import { annotationText } from '../store/search-text';
 import { withOuter } from '../store/tree';
 import type { AnnotationRecord, CollectionRecord, LibraryData, PageRecord } from '../store/types';
 
@@ -23,8 +24,6 @@ export const words = (query: string): string[] => query.toLowerCase().split(/\s+
 const has = (text: string, all: readonly string[]) => all.every((w) => text.includes(w));
 
 const ownText = (page: PageRecord) => [page.title, page.url, page.description, ...page.tags, ...page.authors, page.publication].join('\n').toLowerCase();
-
-const annotationText = (a: AnnotationRecord) => `${a.quote}\n${a.note}`.toLowerCase();
 
 function makeItem(page: PageRecord, annotations: AnnotationRecord[]): Item {
   return { page, annotations, text: [ownText(page), ...annotations.map(annotationText)].join('\n') };

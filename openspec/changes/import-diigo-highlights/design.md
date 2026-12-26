@@ -79,7 +79,7 @@ The library will have about 258,300 highlights in all, and the made-up one has 2
 
 **One row of search text for each page.** A new table, `searchText`, holds the page key, the number of highlights, their text in lowercase, and their collections. The library page loads pages and these rows. The details pane, and list rows whose match is in a highlight, read highlights when shown, which takes 0.1 ms for a page. Two alternatives were measured: smaller highlight records still took 1.7 to 3.4 s to load, and searching from disk took 0.65 to 0.85 s for each search. A search index for any part of a word would be large and complicated, and scanning is well inside the limit.
 
-**`searchText` is written in one place.** Every change to highlights goes through one store function that updates the row in the same transaction. It is not in backups; restoring and the database upgrade build it. A test compares it with the highlights after every kind of change, because a wrong row would hide a page from search without a sign.
+**`searchText` is written in one place.** Every change to highlights goes through one store function that updates the row in the same transaction. It is not in backups; restoring and the database upgrade build it. A test compares it with the highlights after every kind of change, because a wrong row would hide a page from search without a sign. The row of a page is always made again from its stored highlights, never patched. A restore writes the highlights first and then all rows once, as a backup has a page's highlights far apart. Upgrading a full-size library and opening it took 10 to 11 s, once; opening it again took 3.9 s, which task 3.3 is to reduce. Restoring a library of that size into an empty one takes 21.7 s, and took 14.6 s without the rows.
 
 **Export and the restore question stop loading highlights.** One needs only pages, the other only counts.
 
@@ -96,7 +96,7 @@ The library will have about 258,300 highlights in all, and the made-up one has 2
 - [`searchText` gets out of step] -> One writer, one transaction, and the test above.
 - [An import leaves out a page the user wants back] -> The preview lists it, and it can be saved again by hand.
 - [The database upgrade runs on the only live library] -> Back up first. The upgrade is one transaction and only adds a table.
-- [14 automatic backups of about 46 MB take about 650 MB] -> Accepted, and stated in the README.
+- [14 automatic backups of about 61 MB take about 850 MB] -> Accepted, and to be stated in the README. The 46 MB in the table above came from made-up text that compressed too well.
 
 ## Migration Plan
 

@@ -1,8 +1,10 @@
+import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openBackup } from '../../src/backup/format';
 import { blankPageDetails } from '../../src/store/upgrade';
-import { makeLibrary } from '../support/generate';
+import { batches } from '../../src/store/library';
+import { makeFullLibrary, makeLibrary } from '../support/generate';
 import { BUILD, backupFiles, expect, launch, newProfile, open, test as base, url, type Profile } from './fixtures';
 
 // A profile only: each test starts the browser itself, first without the real extension.
@@ -95,4 +97,93 @@ test('an upgrade that cannot finish leaves the old library as it was', async ({ 
   });
   await again.close();
   expect(found).toEqual({ version: 10, pages: 60_001, changed: 0 });
+});
+
+/** Opens the database in a page of the empty extension, which leaves its version alone. */
+async function inDatabase<T>(profile: Profile, work: (page: Page) => Promise<T>): Promise<T> {
+  const context = await launch(profile, emptyExtension(profile));
+  const page = await context.newPage();
+  await page.goto(url('offscreen.html'));
+  const result = await work(page);
+  await context.close();
+  return result;
+}
+
+test('a full-size library from version 2 gains its search text completely, or stays as it was', async ({ old: profile }) => {
+  test.setTimeout(120_000);
+  const { pages, annotations } = makeFullLibrary();
+  // Sorts last, so that the upgrade fails after writing the search text of all the others.
+  const damaged = { ...annotations[0], id: 'damaged', pageKey: '~', quote: { toString: null, valueOf: null } };
+  // Files, as this is too much to hand to the page in one piece.
+  const files = [
+    ...[...batches(pages)].map((rows) => ({ store: 'pages', rows })),
+    ...[...batches(annotations)].map((rows) => ({ store: 'annotations', rows })),
+    { store: 'annotations', rows: [damaged] },
+  ];
+  files.forEach((file, i) => fs.writeFileSync(path.join(emptyExtension(profile), `${i}.json`), JSON.stringify(file)));
+  await inDatabase(profile, (page) => page.evaluate(async (count) => {
+    const request = indexedDB.open('library', 20);
+    request.onupgradeneeded = () => {
+      const store = request.result.createObjectStore('pages', { keyPath: 'key' });
+      store.createIndex('inbox', 'inbox');
+      store.createIndex('savedAt', 'savedAt');
+      request.result.createObjectStore('annotations', { keyPath: 'id' }).createIndex('pageKey', 'pageKey');
+      request.result.createObjectStore('collections', { keyPath: 'id' });
+      request.result.createObjectStore('meta', { keyPath: 'name' });
+    };
+    await new Promise((done, fail) => { request.onsuccess = done; request.onerror = fail; });
+    const read = async (i: number) => (await (await fetch(`${i}.json`)).json()) as { store: string; rows: object[] };
+    let next = read(0);
+    for (let i = 0; i < count; i++) {
+      const { store, rows } = await next;
+      // Read the next file while this one is written.
+      if (i + 1 < count) next = read(i + 1);
+      const tx = request.result.transaction(store, 'readwrite');
+      for (const row of rows) tx.objectStore(store).put(row);
+      await new Promise((done, fail) => { tx.oncomplete = done; tx.onabort = fail; });
+    }
+    request.result.close();
+  }, files.length));
+
+  const context = await launch(profile);
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('Something went wrong while opening your library.', { exact: false })).toBeVisible({ timeout: 30_000 });
+  await context.close();
+
+  const unchanged = await inDatabase(profile, (page) => page.evaluate(async () => {
+    const [info] = await indexedDB.databases();
+    const request = indexedDB.open('library');
+    await new Promise((done, fail) => { request.onsuccess = done; request.onerror = fail; });
+    const db = request.result;
+    const tx = db.transaction('annotations', 'readwrite');
+    const count = tx.objectStore('annotations').count();
+    tx.objectStore('annotations').delete('damaged');
+    await new Promise((done, fail) => { tx.oncomplete = done; tx.onabort = fail; });
+    const stores = [...db.objectStoreNames];
+    db.close();
+    return { version: info?.version, stores, annotations: count.result };
+  }));
+  expect(unchanged).toEqual({ version: 20, stores: ['annotations', 'collections', 'meta', 'pages'], annotations: annotations.length + 1 });
+
+  const again = await launch(profile);
+  const started = Date.now();
+  await expect((await open(again, 'library.html')).getByText('60,000 items')).toBeVisible({ timeout: 30_000 });
+  console.log(`Upgraded and opened in ${Date.now() - started} ms`);
+  await again.close();
+
+  const rows = await inDatabase(profile, (page) => page.evaluate(async () => {
+    const request = indexedDB.open('library');
+    await new Promise((done, fail) => { request.onsuccess = done; request.onerror = fail; });
+    const all = request.result.transaction('searchText').objectStore('searchText').getAll();
+    await new Promise((done, fail) => { all.onsuccess = done; all.onerror = fail; });
+    return (all.result as { key: string; count: number; text: string }[]).map((r) => [r.key, r.count, r.text.length] as const);
+  }));
+  const expected = new Map<string, [count: number, length: number]>();
+  for (const a of annotations) {
+    const [count, length] = expected.get(a.pageKey) ?? [0, -1];
+    // Its quote, its note, the line end between them, and the one before the next highlight.
+    expected.set(a.pageKey, [count + 1, length + a.quote.length + a.note.length + 2]);
+  }
+  expect(rows).toHaveLength(expected.size);
+  expect(rows.filter(([key, count, length]) => count !== expected.get(key)?.[0] || length !== expected.get(key)?.[1])).toEqual([]);
 });

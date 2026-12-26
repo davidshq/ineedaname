@@ -3,6 +3,7 @@ import { UserError } from '../errors';
 import { normalizeUrl } from '../url/normalize';
 import { maxStamp, newDeviceId, nextStamp, type Stamp } from './hlc';
 import { cleanName, cleanTags } from './names';
+import { annotatedPages, writeSearchText, type SearchTextRow } from './search-text';
 import { isInside } from './tree';
 import {
   DEFAULT_SETTINGS,
@@ -107,6 +108,7 @@ function pageFields(from: PageFields): PageFields {
  * The library in IndexedDB. Every change goes through change(), which runs one
  * transaction that also issues the clock stamp, counts the change (so backup
  * knows whether there is anything new), and keeps the tag counts right.
+ * Highlights are written through putAnnotations(), which keeps their search text right.
  */
 export class Library {
   private readonly db: Dexie;
@@ -114,6 +116,7 @@ export class Library {
   private readonly annotations: Table<AnnotationRecord, string>;
   private readonly collections: Table<CollectionRecord, string>;
   private readonly meta: Table<MetaRow, string>;
+  private readonly searchText: Table<SearchTextRow, string>;
 
   constructor(
     name = 'library',
@@ -132,10 +135,15 @@ export class Library {
       await tx.table('annotations').toCollection().modify(upgradeAnnotation);
       await tx.table('collections').toCollection().modify(upgradeCollection);
     });
+    this.db.version(3).stores({ searchText: 'key' }).upgrade(async (tx) => {
+      const annotations = tx.table<AnnotationRecord, string>('annotations');
+      await writeSearchText(annotations, tx.table('searchText'), await annotatedPages(annotations));
+    });
     this.pages = this.db.table('pages');
     this.annotations = this.db.table('annotations');
     this.collections = this.db.table('collections');
     this.meta = this.db.table('meta');
+    this.searchText = this.db.table('searchText');
   }
 
   close(): void {
@@ -152,6 +160,11 @@ export class Library {
   async annotationsFor(key: string): Promise<AnnotationRecord[]> {
     const rows = await this.annotations.where('pageKey').equals(key).toArray();
     return rows.filter((a) => a.deleted === null);
+  }
+
+  /** What to search in the highlights of each page that has any. */
+  searchTexts(): Promise<SearchTextRow[]> {
+    return this.searchText.toArray();
   }
 
   async listCollections(): Promise<CollectionRecord[]> {
@@ -249,7 +262,7 @@ export class Library {
       const moved = { ...next, key: newKey, stamps: stampAll(pageFields(next), stamp) };
       await this.putPages([this.tombstone(key, stamp), moved], [current, target]);
       const attached = await this.annotations.where('pageKey').equals(key).toArray();
-      await this.annotations.bulkPut(
+      await this.putAnnotations(
         attached.map((a) => ({ ...a, pageKey: newKey, stamps: { ...a.stamps, pageKey: stamp } })),
       );
     });
@@ -262,7 +275,7 @@ export class Library {
     await this.change(async (stamp) => {
       await this.putPages([this.tombstone(key, stamp)], [await this.pages.get(key)]);
       const attached = await this.annotations.where('pageKey').equals(key).toArray();
-      await this.annotations.bulkPut(
+      await this.putAnnotations(
         attached.map((a) => ({
           ...a,
           quote: '',
@@ -329,7 +342,7 @@ export class Library {
         members,
       );
       const highlights = await this.annotations.filter((a) => a.collections.includes(id)).toArray();
-      await this.annotations.bulkPut(
+      await this.putAnnotations(
         highlights.map((a) => ({ ...a, collections: a.collections.filter((c) => c !== id), stamps: { ...a.stamps, collections: stamp } })),
       );
       const inside = await this.collections.filter((c) => c.parent === id && c.id !== id).toArray();
@@ -376,13 +389,13 @@ export class Library {
         await this.putPages(next, old);
       }
       for (const batch of batches(plan.newAnnotations)) {
-        await this.annotations.bulkPut(
+        await this.putAnnotations(
           batch.map(({ id, fields }) => ({ id, ...fields, stamps: stampAll(fields, stamp), deleted: null })),
         );
       }
       for (const batch of batches(plan.changedAnnotations)) {
         const old = await this.annotations.bulkGet(batch.map((a) => a.id));
-        await this.annotations.bulkPut(batch.map(({ collections }, i) => {
+        await this.putAnnotations(batch.map(({ collections }, i) => {
           const current = old[i];
           if (!current || current.deleted !== null) throw new LibraryChangedError();
           return { ...current, collections, stamps: { ...current.stamps, collections: stamp } };
@@ -398,7 +411,7 @@ export class Library {
   async replaceAll(next: Snapshot, basedOn: number): Promise<void> {
     await this.change(async () => {
       if ((await this.changeCounter()) !== basedOn) throw new LibraryChangedError();
-      await Promise.all([this.pages.clear(), this.annotations.clear(), this.collections.clear()]);
+      await Promise.all([this.pages.clear(), this.annotations.clear(), this.collections.clear(), this.searchText.clear()]);
       const counts = new Map<string, number>();
       let latest: Stamp | undefined;
       const seen = (r: { stamps: Record<string, Stamp>; deleted: Stamp | null }) => {
@@ -415,6 +428,8 @@ export class Library {
         batch.forEach(seen);
         await this.annotations.bulkPut(batch);
       }
+      // Once at the end: a backup has a page's highlights in many batches.
+      await writeSearchText(this.annotations, this.searchText, await annotatedPages(this.annotations));
       next.collections.forEach(seen);
       await this.collections.bulkPut(next.collections);
       await this.writeMeta('tagCounts', counts);
@@ -492,6 +507,14 @@ export class Library {
     for (const p of old) for (const t of p?.tags ?? []) add(t, -1);
     await this.pages.bulkPut(next);
     await this.writeMeta('tagCounts', counts);
+  }
+
+  /** Writes highlights and brings the search text up to date, also of a page they were on before. */
+  private async putAnnotations(next: AnnotationRecord[]): Promise<void> {
+    const old = await this.annotations.bulkGet(next.map((a) => a.id));
+    await this.annotations.bulkPut(next);
+    const pages = [...old, ...next].flatMap((a) => (a ? [a.pageKey] : []));
+    await writeSearchText(this.annotations, this.searchText, pages);
   }
 
   private collectionName(raw: string): string {

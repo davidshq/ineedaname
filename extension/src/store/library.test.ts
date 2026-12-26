@@ -22,6 +22,21 @@ async function page(key: string): Promise<PageRecord> {
   return found;
 }
 
+/** Compares the search text with what the stored highlights say, worked out here in another way. */
+async function expectRightSearchText(of = library): Promise<void> {
+  const expected: Record<string, { count: number; lines: string[]; collections: string[] }> = {};
+  for (const a of (await of.snapshot()).annotations) {
+    if (a.deleted !== null) continue;
+    const row = (expected[a.pageKey] ??= { count: 0, lines: [], collections: [] });
+    row.count++;
+    row.lines.push(...a.quote.toLowerCase().split('\n'), ...a.note.toLowerCase().split('\n'));
+    row.collections = [...new Set([...row.collections, ...a.collections])].sort();
+    row.lines.sort();
+  }
+  const rows = (await of.searchTexts()).map((r) => [r.key, { count: r.count, lines: r.text.split('\n').sort(), collections: [...r.collections].sort() }]);
+  expect(Object.fromEntries(rows)).toEqual(expected);
+}
+
 describe('saving', () => {
   it('puts a new page in the inbox with its details', async () => {
     const key = await library.savePage(FIELDS);
@@ -279,6 +294,97 @@ describe('imports and restores', () => {
     const key = await library.savePage(FIELDS);
     await expect(library.replaceAll(makeLibrary(3), basedOn)).rejects.toThrow(LibraryChangedError);
     expect((await library.load()).pages.map((p) => p.key)).toEqual([key]);
+  });
+});
+
+describe('search text', () => {
+  const texts = async () => Object.fromEntries((await library.searchTexts()).map((r) => [r.key, r]));
+  const highlight = (pageKey: string, quote: string, collections: string[] = []) => ({
+    pageKey, quote, note: '', color: null, createdAt: null, updatedAt: null, selector: null, source: 'test', original: null, collections,
+  });
+  const importing = async (over: Partial<ImportChanges>) => library.applyImport({
+    basedOn: await library.changeCounter(), newPages: [], changedPages: [], newAnnotations: [], changedAnnotations: [], newCollections: [], changedCollections: [], ...over,
+  });
+  const [A, B] = ['example.com/a', 'example.com/b'];
+
+  beforeEach(async () => {
+    await library.savePage(FIELDS);
+    await library.savePage({ ...FIELDS, url: 'https://example.com/b' });
+    await importing({
+      newCollections: [{ id: 'c', name: 'C', parent: null }, { id: 'd', name: 'D', parent: null }],
+      newAnnotations: [
+        { id: '1', fields: { ...highlight(A, 'First WORDS', ['c']), note: 'My Note' } },
+        { id: '2', fields: highlight(A, 'Second', ['c', 'd']) },
+        { id: '3', fields: highlight(B, 'Other') },
+      ],
+    });
+  });
+
+  it('is written by an import', async () => {
+    expect(await texts()).toEqual({
+      [A]: { key: A, count: 2, text: 'first words\nmy note\nsecond\n', collections: ['c', 'd'] },
+      [B]: { key: B, count: 1, text: 'other\n', collections: [] },
+    });
+    await expectRightSearchText();
+  });
+
+  it('includes what a later import adds', async () => {
+    await importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: '3', collections: ['d'] }] });
+    expect((await texts())[B]).toMatchObject({ count: 2, text: 'other\n\nlater\n', collections: ['d'] });
+    await expectRightSearchText();
+  });
+
+  it('moves with a page', async () => {
+    const moved = await library.editPage(A, { url: 'https://example.com/moved' });
+    expect(Object.keys(await texts()).sort()).toEqual([B, moved]);
+    await expectRightSearchText();
+  });
+
+  it('goes with a deleted page, and comes back with what is imported again', async () => {
+    await library.deletePage(A);
+    expect(Object.keys(await texts())).toEqual([B]);
+    await expectRightSearchText();
+    await importing({ newAnnotations: [{ id: '1', fields: highlight(A, 'Again') }] });
+    expect((await texts())[A]).toMatchObject({ count: 1, text: 'again\n' });
+    await expectRightSearchText();
+  });
+
+  it('forgets a deleted collection', async () => {
+    await library.deleteCollection('c');
+    expect((await texts())[A]?.collections).toEqual(['d']);
+    await expectRightSearchText();
+  });
+
+  it('is replaced by a restore, also for a page whose highlights are far apart', async () => {
+    const data = makeLibrary(40, 5200);
+    // As in a backup of real highlights, whose ids are in no order.
+    data.annotations.forEach((a, i) => (a.pageKey = data.pages[i % 7]?.key ?? ''));
+    const [first] = data.annotations;
+    if (!first) throw new Error('empty');
+    first.deleted = first.stamps.quote;
+    await library.replaceAll(data, await library.changeCounter());
+    expect((await library.searchTexts()).map((r) => r.count).sort()).toEqual([742, 742, 743, 743, 743, 743, 743]);
+    await expectRightSearchText();
+  });
+
+  it('stays as it was when a change fails', async () => {
+    const before = await texts();
+    const bad = importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: 'missing', collections: [] }] });
+    await expect(bad).rejects.toThrow(LibraryChangedError);
+    expect(await texts()).toEqual(before);
+  });
+
+  it('is made for a library from before version 3', async () => {
+    const data = makeLibrary(20, 100);
+    const name = `old-${n++}`;
+    const db = new Dexie(name);
+    db.version(2).stores({ pages: 'key, inbox, savedAt', annotations: 'id, pageKey', collections: 'id', meta: 'name' });
+    await db.table('pages').bulkAdd(data.pages);
+    await db.table('annotations').bulkAdd(data.annotations);
+    db.close();
+    const upgraded = new Library(name);
+    expect(await upgraded.searchTexts()).toHaveLength(13);
+    await expectRightSearchText(upgraded);
   });
 });
 
