@@ -33,7 +33,7 @@ async function expectRightSearchText(of = library): Promise<void> {
     row.collections = [...new Set([...row.collections, ...a.collections])].sort();
     row.lines.sort();
   }
-  const rows = (await of.searchTexts()).map((r) => [r.key, { count: r.count, lines: r.text.split('\n').sort(), collections: [...r.collections].sort() }]);
+  const rows = (await of.loadList()).searchText.map((r) => [r.key, { count: r.count, lines: r.text.split('\n').sort(), collections: [...r.collections].sort() }]);
   expect(Object.fromEntries(rows)).toEqual(expected);
 }
 
@@ -298,7 +298,7 @@ describe('imports and restores', () => {
 });
 
 describe('search text', () => {
-  const texts = async () => Object.fromEntries((await library.searchTexts()).map((r) => [r.key, r]));
+  const texts = async () => Object.fromEntries((await library.loadList()).searchText.map((r) => [r.key, r]));
   const highlight = (pageKey: string, quote: string, collections: string[] = []) => ({
     pageKey, quote, note: '', color: null, createdAt: null, updatedAt: null, selector: null, source: 'test', original: null, collections,
   });
@@ -363,8 +363,15 @@ describe('search text', () => {
     if (!first) throw new Error('empty');
     first.deleted = first.stamps.quote;
     await library.replaceAll(data, await library.changeCounter());
-    expect((await library.searchTexts()).map((r) => r.count).sort()).toEqual([742, 742, 743, 743, 743, 743, 743]);
+    expect((await library.loadList()).searchText.map((r) => r.count).sort()).toEqual([742, 742, 743, 743, 743, 743, 743]);
     await expectRightSearchText();
+  });
+
+  it('is given for one page, with the page', async () => {
+    expect(await library.listEntry(B)).toMatchObject({ page: { key: B }, searchText: { count: 1 } });
+    await library.deletePage(B);
+    expect(await library.listEntry(B)).toEqual({ page: undefined, searchText: undefined });
+    expect((await library.loadList()).pages.map((p) => p.key)).toEqual([A]);
   });
 
   it('stays as it was when a change fails', async () => {
@@ -383,7 +390,7 @@ describe('search text', () => {
     await db.table('annotations').bulkAdd(data.annotations);
     db.close();
     const upgraded = new Library(name);
-    expect(await upgraded.searchTexts()).toHaveLength(13);
+    expect((await upgraded.loadList()).searchText).toHaveLength(13);
     await expectRightSearchText(upgraded);
   });
 });

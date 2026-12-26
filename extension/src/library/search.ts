@@ -1,12 +1,14 @@
-import { annotationText } from '../store/search-text';
+import type { ListData } from '../store/library';
+import { annotationText, type SearchTextRow } from '../store/search-text';
 import { withOuter } from '../store/tree';
-import type { AnnotationRecord, CollectionRecord, LibraryData, PageRecord } from '../store/types';
+import type { AnnotationRecord, CollectionRecord, PageRecord } from '../store/types';
 
 export interface Item {
   page: PageRecord;
-  annotations: AnnotationRecord[];
-  /** Lowercase text of everything searchable. */
+  /** Lowercase text of the page's own details. */
   text: string;
+  /** What is searched and counted of its highlights. They are not in memory themselves. */
+  highlights: Omit<SearchTextRow, 'key'>;
 }
 
 export type View = { kind: 'inbox' } | { kind: 'all' } | { kind: 'collection'; id: string };
@@ -25,15 +27,15 @@ const has = (text: string, all: readonly string[]) => all.every((w) => text.incl
 
 const ownText = (page: PageRecord) => [page.title, page.url, page.description, ...page.tags, ...page.authors, page.publication].join('\n').toLowerCase();
 
-function makeItem(page: PageRecord, annotations: AnnotationRecord[]): Item {
-  return { page, annotations, text: [ownText(page), ...annotations.map(annotationText)].join('\n') };
-}
+const NONE: Item['highlights'] = { count: 0, text: '', collections: [] };
+
+const makeItem = (page: PageRecord, highlights: SearchTextRow | undefined): Item => ({ page, text: ownText(page), highlights: highlights ?? NONE });
 
 /** Every collection that lists the item: its own, those of its highlights, and the ones those are inside. */
-function listedIn({ page, annotations }: Item, outer: ReadonlyMap<string, string[]>): Set<string> {
+function listedIn({ page, highlights }: Item, outer: ReadonlyMap<string, string[]>): Set<string> {
   const found = new Set<string>();
   for (const id of page.collections) outer.get(id)?.forEach((o) => found.add(o));
-  for (const a of annotations) for (const id of a.collections) outer.get(id)?.forEach((o) => found.add(o));
+  for (const id of highlights.collections) outer.get(id)?.forEach((o) => found.add(o));
   return found;
 }
 
@@ -41,20 +43,15 @@ function listedIn({ page, annotations }: Item, outer: ReadonlyMap<string, string
 const byDate = (a: Item, b: Item) =>
   (b.page.savedAt ?? -1) - (a.page.savedAt ?? -1) || (a.page.key < b.page.key ? -1 : 1);
 
-/** The whole library in memory. Scanning it is fast enough that no search index is needed. */
+/** Every page and the text of its highlights in memory. Scanning it is fast enough that no search index is needed. */
 export class LibraryIndex {
   private readonly items = new Map<string, Item>();
   private ordered: Item[] | null = null;
   collections: CollectionRecord[];
 
-  constructor(data: LibraryData) {
-    const byPage = new Map<string, AnnotationRecord[]>();
-    for (const a of data.annotations) {
-      const list = byPage.get(a.pageKey);
-      if (list) list.push(a);
-      else byPage.set(a.pageKey, [a]);
-    }
-    for (const page of data.pages) this.items.set(page.key, makeItem(page, byPage.get(page.key) ?? []));
+  constructor(data: ListData) {
+    const highlights = new Map(data.searchText.map((row) => [row.key, row]));
+    for (const page of data.pages) this.items.set(page.key, makeItem(page, highlights.get(page.key)));
     this.collections = data.collections;
   }
 
@@ -63,8 +60,8 @@ export class LibraryIndex {
   }
 
   /** Replaces one page, or removes it if `page` is undefined. */
-  update(key: string, page: PageRecord | undefined, annotations: AnnotationRecord[]): void {
-    if (page) this.items.set(key, makeItem(page, annotations));
+  update(key: string, page: PageRecord | undefined, highlights: SearchTextRow | undefined): void {
+    if (page) this.items.set(key, makeItem(page, highlights));
     else this.items.delete(key);
     this.ordered = null;
   }
@@ -76,13 +73,14 @@ export class LibraryIndex {
     const { view, state, highlightsOnly } = filters;
     const outer = withOuter(this.collections);
     return this.ordered.filter((item) => {
-      const { page, annotations, text } = item;
+      const { page, text, highlights } = item;
       if (view.kind === 'inbox' && page.inbox !== 1) return false;
       if (view.kind === 'collection' && !listedIn(item, outer).has(view.id)) return false;
       if (state !== 'any' && (page.inbox === 1) !== (state === 'inbox')) return false;
-      if (highlightsOnly && annotations.length === 0) return false;
+      if (highlightsOnly && highlights.count === 0) return false;
       if (tags.length && !tags.every((t) => page.tags.some((x) => x.toLowerCase() === t))) return false;
-      return has(text, wanted);
+      // No word has a space, so none can begin in one text and end in the other.
+      return wanted.every((w) => text.includes(w) || highlights.text.includes(w));
     });
   }
 
@@ -104,13 +102,15 @@ export function matchingText(a: AnnotationRecord, query: string): string {
   return hits(a.note) > hits(a.quote) ? a.note : a.quote;
 }
 
-/** The highlight or note that best explains why an item matched, unless the page's own details already do. */
-export function matchingAnnotation(item: Item, query: string): AnnotationRecord | undefined {
+/** Whether it takes the highlights to explain why an item matched, because the page's own details do not. */
+export const matchesInHighlights = (item: Item, query: string): boolean => !has(item.text, words(query));
+
+/** The highlight or note that has most of the searched words. */
+export function matchingAnnotation(annotations: AnnotationRecord[], query: string): AnnotationRecord | undefined {
   const wanted = words(query);
-  if (!wanted.length || has(ownText(item.page), wanted)) return undefined;
   let best: AnnotationRecord | undefined;
   let most = 0;
-  for (const a of item.annotations) {
+  for (const a of annotations) {
     const text = annotationText(a);
     const n = wanted.filter((w) => text.includes(w)).length;
     if (n > most) [best, most] = [a, n];

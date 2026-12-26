@@ -1,6 +1,6 @@
 import { explain } from '../../src/errors';
 import { detailsPane } from '../../src/library/details';
-import { LibraryIndex, matchingAnnotation, matchingText, type Filters, type Item, type View } from '../../src/library/search';
+import { LibraryIndex, matchesInHighlights, matchingAnnotation, matchingText, type Filters, type Item, type View } from '../../src/library/search';
 import { snippet } from '../../src/library/snippet';
 import { announceChange, type Message } from '../../src/messages';
 import { Library } from '../../src/store/library';
@@ -16,7 +16,7 @@ const nav = required<HTMLElement>('#nav');
 const main = required<HTMLElement>('#main');
 const asked = new URLSearchParams(location.search);
 
-let index = new LibraryIndex({ pages: [], annotations: [], collections: [] });
+let index = new LibraryIndex({ pages: [], searchText: [], collections: [] });
 let tagCounts: [string, number][] = [];
 let chosen: string | null = asked.get('item');
 let results: Item[] = [];
@@ -39,18 +39,37 @@ const tagFilter = tokenField({
 const state = el('select', { id: newId('state') }, el('option', { value: 'any' }, 'Inbox and read'), el('option', { value: 'inbox' }, 'In inbox'), el('option', { value: 'read' }, 'Read'));
 const highlightsOnly = el('input', { type: 'checkbox' });
 
+/** The part of a highlight to show for each page listed, for the present search. Replaced with every new list. */
+let snippets = new Map<string, string>();
+
+/** The line that shows why a page was found. Its highlights are read now, and only this line can receive them. */
+function highlightLine(key: string): HTMLElement {
+  const line = el('div', { class: 'cut' }, snippets.get(key));
+  if (snippets.has(key)) return line;
+  const [known, query] = [snippets, filters.query];
+  library.annotationsFor(key).then(
+    (annotations) => {
+      const hit = matchingAnnotation(annotations, query);
+      const text = hit ? `"${snippet(matchingText(hit, query), query)}"` : '';
+      known.set(key, text);
+      line.textContent = text;
+    },
+    (error: unknown) => { line.textContent = explain(error, 'reading the highlights'); },
+  );
+  return line;
+}
+
 const list = virtualList<Item>({
   label: 'Saved items',
   rowHeight: 92,
   keyOf: (item) => item.page.key,
-  render: ({ page, annotations, ...rest }) => {
-    const hit = matchingAnnotation({ page, annotations, ...rest }, filters.query);
-    const extra = hit ? snippet(matchingText(hit, filters.query), filters.query) : page.tags.join(', ');
-    const meta = [page.key, annotations.length ? count(annotations.length, 'highlight or note', 'highlights and notes') : '', page.inbox ? 'in inbox' : ''].filter(Boolean).join(', ');
+  render: (item) => {
+    const { page, highlights } = item;
+    const meta = [page.key, highlights.count ? count(highlights.count, 'highlight or note', 'highlights and notes') : '', page.inbox ? 'in inbox' : ''].filter(Boolean).join(', ');
     return el('div', {},
       el('div', { class: 'line' }, el('span', { class: 'cut title' }, page.title || page.url), el('span', { class: 'date soft' }, day(page.savedAt))),
       el('div', { class: 'cut soft' }, meta),
-      el('div', { class: 'cut' }, hit ? `"${extra}"` : extra));
+      matchesInHighlights(item, filters.query) ? highlightLine(page.key) : el('div', { class: 'cut' }, page.tags.join(', ')));
   },
   onChoose: (item) => { chosen = item.page.key; details.show(item); },
 });
@@ -59,6 +78,7 @@ const details = detailsPane({
   pane: required<HTMLElement>('#details'),
   library,
   collections: () => index.collections,
+  current: (key) => index.get(key),
   async onChanged(keys, show) {
     chosen = show;
     await reload(keys);
@@ -93,6 +113,7 @@ const isFiltered = () => filters.query.trim() !== '' || filters.tags.length > 0 
 
 function find(toTop: boolean) {
   results = index.find(filters);
+  snippets = new Map();
   resultCount.textContent = count(results.length, 'item');
   list.node.hidden = results.length === 0;
   empty.hidden = results.length > 0;
@@ -252,9 +273,12 @@ async function changeCollections(problem: HTMLElement, doing: string, work: () =
 /** Reads changed pages again, or everything if keys is null, and redraws. */
 async function reload(keys: string[] | null) {
   if (keys === null) {
-    index = new LibraryIndex(await library.load());
+    index = new LibraryIndex(await library.loadList());
   } else {
-    for (const key of new Set(keys)) index.update(key, await library.getPage(key), await library.annotationsFor(key));
+    for (const key of new Set(keys)) {
+      const { page, searchText } = await library.listEntry(key);
+      index.update(key, page, searchText);
+    }
   }
   [index.collections, tagCounts] = await Promise.all([library.listCollections(), library.tagCounts()]);
   drawNav();

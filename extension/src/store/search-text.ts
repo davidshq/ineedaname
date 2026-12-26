@@ -18,6 +18,14 @@ export interface SearchTextRow {
 
 export const annotationText = (a: AnnotationRecord) => `${a.quote}\n${a.note}`.toLowerCase();
 
+/** The row for a page with these highlights, none of them deleted. */
+export const searchTextRow = (key: string, live: AnnotationRecord[]): SearchTextRow => ({
+  key,
+  count: live.length,
+  text: live.map(annotationText).join('\n'),
+  collections: [...new Set(live.flatMap((a) => a.collections))],
+});
+
 const PAGES_AT_ONCE = 500;
 
 /**
@@ -33,15 +41,7 @@ export async function writeSearchText(
   for (let i = 0; i < keys.length; i += PAGES_AT_ONCE) {
     const some = keys.slice(i, i + PAGES_AT_ONCE);
     const found = await Promise.all(some.map((key) => annotations.where('pageKey').equals(key).toArray()));
-    const rows = some.map((key, n) => {
-      const live = (found[n] ?? []).filter((a) => a.deleted === null);
-      return {
-        key,
-        count: live.length,
-        text: live.map(annotationText).join('\n'),
-        collections: [...new Set(live.flatMap((a) => a.collections))],
-      };
-    });
+    const rows = some.map((key, n) => searchTextRow(key, (found[n] ?? []).filter((a) => a.deleted === null)));
     await searchText.bulkPut(rows.filter((r) => r.count > 0));
     await searchText.bulkDelete(rows.filter((r) => r.count === 0).map((r) => r.key));
   }

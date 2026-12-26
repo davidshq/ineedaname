@@ -36,6 +36,7 @@ body { height: 100vh; display: grid; grid-template-columns: 240px minmax(320px, 
 
 #details { padding: 22px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overflow-wrap: anywhere; }
 #details .link { font-size: 14px; }
+#details .highlights { display: flex; flex-direction: column; gap: 14px; }
 .quotes { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .quotes blockquote { margin: 0; padding: 2px 0 2px 12px; border-left: 6px solid var(--mark-yellow); white-space: pre-line; }
 .quotes [data-color='one'] { border-color: var(--mark-blue); }

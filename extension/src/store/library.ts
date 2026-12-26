@@ -40,6 +40,13 @@ export class LibraryChangedError extends UserError {
   }
 }
 
+export interface ListData {
+  pages: PageRecord[];
+  /** For the pages that have highlights. */
+  searchText: SearchTextRow[];
+  collections: CollectionRecord[];
+}
+
 export interface ImportChanges {
   /** Change counter when the plan was made. */
   basedOn: number;
@@ -162,9 +169,20 @@ export class Library {
     return rows.filter((a) => a.deleted === null);
   }
 
-  /** What to search in the highlights of each page that has any. */
-  searchTexts(): Promise<SearchTextRow[]> {
-    return this.searchText.toArray();
+  /** What the library page lists and searches, as of one moment. Highlights are read when shown, with annotationsFor. */
+  loadList(): Promise<ListData> {
+    return this.db.transaction('r', this.pages, this.searchText, this.collections, async () => {
+      const [pages, searchText, collections] = await Promise.all([this.pages.toArray(), this.searchText.toArray(), this.listCollections()]);
+      return { pages: pages.filter((p) => p.deleted === null), searchText, collections };
+    });
+  }
+
+  /** The same for one page. */
+  listEntry(key: string): Promise<{ page: PageRecord | undefined; searchText: SearchTextRow | undefined }> {
+    return this.db.transaction('r', this.pages, this.searchText, async () => {
+      const [page, searchText] = await Promise.all([this.getPage(key), this.searchText.get(key)]);
+      return { page, searchText };
+    });
   }
 
   async listCollections(): Promise<CollectionRecord[]> {

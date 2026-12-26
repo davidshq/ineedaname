@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import { makeLibrary } from '../support/generate';
 import { expect, open, openPopup, restore, savePage, test, url } from './fixtures';
 
@@ -331,4 +331,110 @@ test('a collection being renamed is left alone when a page is saved elsewhere', 
   await expect(name).toBeFocused();
   await name.press('Enter');
   await expect(page.getByRole('heading', { name: 'Half typed' })).toBeFocused();
+});
+
+/** Makes every read of one table wait, as a long import does, until the returned function is called. */
+async function holdReads(context: BrowserContext, table: 'annotations' | 'collections'): Promise<() => Promise<void>> {
+  const other = await open(context, 'offscreen.html');
+  await other.evaluate(async (table) => {
+    const request = indexedDB.open('library');
+    await new Promise((done, fail) => { request.onsuccess = done; request.onerror = fail; });
+    const store = request.result.transaction(table, 'readwrite').objectStore(table);
+    let released = false;
+    addEventListener('release', () => { released = true; });
+    // A transaction stays open for as long as it is asked for something.
+    await new Promise<void>((started) => {
+      const again = () => {
+        started();
+        if (released) request.result.close();
+        else store.count('none').onsuccess = again;
+      };
+      store.count('none').onsuccess = again;
+    });
+  }, table);
+  return () => other.evaluate(() => { dispatchEvent(new Event('release')); });
+}
+
+test('highlights that are read slowly appear on their own row and page only', async ({ context }) => {
+  // Ten pages with 8 highlights each: a0 to a7 on the first, and so on.
+  await restore(context, makeLibrary(10, 80));
+  const release = await holdReads(context, 'annotations');
+  const page = await open(context, 'library.html');
+  await expect(page.getByText('10 items')).toBeVisible();
+  const details = page.getByRole('complementary');
+
+  // Each search is made before the highlights of the one before have arrived.
+  await search(page).fill('quote13');
+  await expect(items(page)).toHaveCount(1);
+  await items(page).first().click();
+  const first = await details.getByRole('heading', { level: 2 }).textContent();
+  await expect(details.getByRole('status')).toHaveText('Reading highlights...');
+  await search(page).fill('quote7');
+  // a7 on the first page, a70 and a71 on the ninth, and the rest of the seventies on the tenth.
+  await expect(items(page)).toHaveCount(3);
+  await search(page).fill('quote42');
+  await expect(items(page)).toHaveCount(1);
+  await items(page).first().click();
+  // The new page's details and buttons do not wait for its highlights.
+  await expect(details.getByRole('heading', { level: 2 })).not.toHaveText(first ?? '');
+  await expect(details.getByRole('button', { name: 'Delete' })).toBeVisible();
+  await expect(details.getByText(/quote\d/)).toHaveCount(0);
+
+  await release();
+  await expect(items(page).first()).toContainText('quote42');
+  await expect(details.getByRole('heading', { name: '8 highlights' })).toBeVisible();
+  await expect(details.getByText(/quote\d/)).toHaveText([40, 41, 42, 43, 44, 45, 46, 47].map((n) => new RegExp(`quote${n}$`)));
+
+  // Another highlight of the same page.
+  for (const text of ['quote64', 'quote71']) {
+    await search(page).fill(text);
+    await expect(items(page)).toHaveCount(1);
+    await expect(items(page).first()).toContainText(text);
+  }
+});
+
+test('an edit form that is ready too late does not replace the page chosen since', async ({ context }) => {
+  await restore(context, makeLibrary(2));
+  const page = await open(context, 'library.html');
+  const details = page.getByRole('complementary');
+  await items(page).nth(0).click();
+  const release = await holdReads(context, 'collections');
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await items(page).nth(1).click();
+  const chosen = (await details.getByRole('heading', { level: 2 }).textContent()) ?? '';
+  await release();
+  // Listing a page saved now takes reads that come after those of the form.
+  await savePage(context, 'https://example.com/a');
+  await expect(items(page)).toHaveCount(3);
+  await expect(details.getByRole('heading', { level: 2 })).toHaveText(chosen);
+  await expect(details.getByLabel('Title')).toHaveCount(0);
+});
+
+test('cancelling an edit shows the page as it is now', async ({ context }) => {
+  const address = 'https://example.com/a';
+  await savePage(context, address);
+  const page = await open(context, 'library.html');
+  const details = page.getByRole('complementary');
+  await items(page).first().click();
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await expect(details.getByLabel('Title')).toBeFocused();
+  const { popup } = await openPopup(context, address);
+  await popup.getByRole('button', { name: 'Mark as read' }).click();
+  await expect(items(page).first()).not.toContainText('in inbox');
+  await page.bringToFront();
+  await details.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await expect(details.getByRole('button', { name: 'Move to inbox' })).toBeFocused();
+
+  // When another tab deleted the page, there is nothing left to show.
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await expect(details.getByLabel('Title')).toBeFocused();
+  const other = await open(context, 'library.html');
+  await items(other).first().click();
+  await other.getByRole('button', { name: 'Delete' }).click();
+  await other.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(items(page)).toHaveCount(0);
+  await page.bringToFront();
+  await details.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await expect(details.getByRole('button')).toHaveCount(0);
+  await expect(search(page)).toBeFocused();
 });

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { makeLibrary } from '../../tests/support/generate';
+import type { ListData } from '../store/library';
+import { searchTextRow } from '../store/search-text';
 import { childrenOf } from '../store/tree';
-import { LibraryIndex, matchingAnnotation, matchingText, type Filters } from './search';
+import type { LibraryData } from '../store/types';
+import { LibraryIndex, matchesInHighlights, matchingAnnotation, matchingText, type Filters } from './search';
 
 const ALL: Filters = { view: { kind: 'all' }, query: '', tags: [], state: 'any', highlightsOnly: false };
-const index = new LibraryIndex(makeLibrary(1000, 80));
+const listData = ({ pages, annotations, collections }: LibraryData): ListData => ({
+  pages, collections, searchText: [...new Set(annotations.map((a) => a.pageKey))].map((key) => searchTextRow(key, annotations.filter((a) => a.pageKey === key))),
+});
+const data = makeLibrary(1000, 80);
+const index = new LibraryIndex(listData(data));
 const find = (f: Partial<Filters>) => index.find({ ...ALL, ...f });
 
 describe('finding items', () => {
@@ -19,8 +26,21 @@ describe('finding items', () => {
     const [item, ...rest] = find({ query: 'QUOTE13' });
     if (!item) throw new Error('nothing found');
     expect(rest).toEqual([]);
-    expect(matchingAnnotation(item, 'quote13')?.id).toBe('a13');
-    expect(matchingAnnotation(item, item.page.title)).toBeUndefined();
+    expect(matchesInHighlights(item, 'quote13')).toBe(true);
+    expect(matchingAnnotation(data.annotations.filter((a) => a.pageKey === item.page.key), 'quote13')?.id).toBe('a13');
+    expect(matchesInHighlights(item, item.page.title)).toBe(false);
+    expect(matchesInHighlights(item, ' ')).toBe(false);
+  });
+
+  it('finds an item by one word of its title and one of a highlight', () => {
+    const own = makeLibrary(2, 1);
+    const [page] = own.pages;
+    const [highlight] = own.annotations;
+    if (!page || !highlight) throw new Error('empty');
+    Object.assign(page, { title: 'Recipe' });
+    Object.assign(highlight, { quote: 'Contains Saffron' });
+    const found = new LibraryIndex(listData(own)).find({ ...ALL, query: 'saffron recipe' });
+    expect(found.map((i) => i.page.key)).toEqual([page.key]);
   });
 
   it('shows the quote or the note, whichever has the searched words', () => {
@@ -63,7 +83,7 @@ describe('finding items', () => {
     b.collections = ['c2', 'c0', 'c3', 'c5'];
     highlight.pageKey = a.key;
     highlight.collections = ['c1'];
-    const own = new LibraryIndex(data);
+    const own = new LibraryIndex(listData(data));
     const inView = (id: string) => own.find({ ...ALL, view: { kind: 'collection', id } }).map((i) => i.page.key).sort();
     expect(inView('c0')).toEqual([a.key, b.key].sort());
     expect(inView('c1')).toEqual([a.key, b.key].sort());
@@ -76,12 +96,12 @@ describe('finding items', () => {
   });
 
   it('follows updates', () => {
-    const own = new LibraryIndex(makeLibrary(3));
+    const own = new LibraryIndex(listData(makeLibrary(3)));
     const page = own.find(ALL)[0]?.page;
     if (!page) throw new Error('empty');
-    own.update(page.key, { ...page, title: 'Renamed' }, []);
-    expect(own.find({ ...ALL, query: 'renamed' })).toHaveLength(1);
-    own.update(page.key, undefined, []);
+    own.update(page.key, { ...page, title: 'Renamed' }, { key: page.key, count: 1, text: 'saffron', collections: ['c1'] });
+    expect(own.find({ ...ALL, query: 'renamed saffron', highlightsOnly: true, view: { kind: 'collection', id: 'c1' } })).toHaveLength(1);
+    own.update(page.key, undefined, undefined);
     expect(own.viewCounts().all).toBe(2);
   });
 });
