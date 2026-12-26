@@ -1,6 +1,6 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { makeLibrary } from '../support/generate';
-import { expect, open, openPopup, restore, savePage, test, url } from './fixtures';
+import { expect, holdReads, open, openPopup, restore, savePage, test, url } from './fixtures';
 
 const items = (page: Page) => page.getByRole('listbox', { name: 'Saved items' }).getByRole('option');
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search your library' });
@@ -332,28 +332,6 @@ test('a collection being renamed is left alone when a page is saved elsewhere', 
   await name.press('Enter');
   await expect(page.getByRole('heading', { name: 'Half typed' })).toBeFocused();
 });
-
-/** Makes every read of one table wait, as a long import does, until the returned function is called. */
-async function holdReads(context: BrowserContext, table: 'annotations' | 'collections'): Promise<() => Promise<void>> {
-  const other = await open(context, 'offscreen.html');
-  await other.evaluate(async (table) => {
-    const request = indexedDB.open('library');
-    await new Promise((done, fail) => { request.onsuccess = done; request.onerror = fail; });
-    const store = request.result.transaction(table, 'readwrite').objectStore(table);
-    let released = false;
-    addEventListener('release', () => { released = true; });
-    // A transaction stays open for as long as it is asked for something.
-    await new Promise<void>((started) => {
-      const again = () => {
-        started();
-        if (released) request.result.close();
-        else store.count('none').onsuccess = again;
-      };
-      store.count('none').onsuccess = again;
-    });
-  }, table);
-  return () => other.evaluate(() => { dispatchEvent(new Event('release')); });
-}
 
 test('highlights that are read slowly appear on their own row and page only', async ({ context }) => {
   // Ten pages with 8 highlights each: a0 to a7 on the first, and so on.

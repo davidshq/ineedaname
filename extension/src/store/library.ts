@@ -169,11 +169,16 @@ export class Library {
     return rows.filter((a) => a.deleted === null);
   }
 
-  /** What the library page lists and searches, as of one moment. Highlights are read when shown, with annotationsFor. */
-  loadList(): Promise<ListData> {
-    return this.db.transaction('r', this.pages, this.searchText, this.collections, async () => {
-      const [pages, searchText, collections] = await Promise.all([this.pages.toArray(), this.searchText.toArray(), this.listCollections()]);
-      return { pages: pages.filter((p) => p.deleted === null), searchText, collections };
+  /**
+   * What the library page lists and searches, as of one moment, with the change counter it was read at.
+   * Highlights are read when shown, with annotationsFor.
+   */
+  loadList(): Promise<ListData & { change: number }> {
+    return this.db.transaction('r', this.pages, this.searchText, this.collections, this.meta, async () => {
+      const [pages, searchText, collections, change] = await Promise.all([
+        this.pages.toArray(), this.searchText.toArray(), this.listCollections(), this.changeCounter(),
+      ]);
+      return { pages: pages.filter((p) => p.deleted === null), searchText, collections, change };
     });
   }
 
@@ -215,7 +220,7 @@ export class Library {
     return this.readMeta<number | null>('unsavedSince', null);
   }
 
-  /** Everything not deleted, with the change counter it was read at. */
+  /** Everything not deleted, with the change counter it was read at. Slow and large: loadList is enough unless highlights are needed. */
   async load(): Promise<LibraryData & { change: number }> {
     const { change, ...all } = await this.snapshot();
     const live = <T extends { deleted: Stamp | null }>(rows: T[]) => rows.filter((r) => r.deleted === null);

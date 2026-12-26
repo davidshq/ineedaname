@@ -85,7 +85,7 @@ Measured after task 3.3 with the full-size made-up library: the library page ope
 
 **`searchText` is written in one place.** Every change to highlights goes through one store function that updates the row in the same transaction. It is not in backups; restoring and the database upgrade build it. A test compares it with the highlights after every kind of change, because a wrong row would hide a page from search without a sign. The row of a page is always made again from its stored highlights, never patched. A restore writes the highlights first and then all rows once, as a backup has a page's highlights far apart. Upgrading a full-size library and opening it took 10 to 11 s, once; opening it again took 3.9 s before task 3.3. Restoring a library of that size into an empty one takes 21.7 s, and took 14.6 s without the rows.
 
-**Export and the restore question stop loading highlights.** One needs only pages, the other only counts.
+**Export and the restore question stop loading highlights.** One needs only pages, the other only counts. Both use what the library page loads, and the number of highlights is the sum of the counts in `searchText`. That is more than they need, but it saves another way to read the library.
 
 **Backups are built in a worker, in batches.** The hidden page starts a dedicated worker that reads 5,000 records at a time. The batches are separate transactions, so if the change counter differs at the end, the backup starts again once and then fails with a message.
 

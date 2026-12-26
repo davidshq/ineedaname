@@ -37,7 +37,7 @@ const section = (title: string, content: HTMLElement) => el('section', {}, el('h
 
 async function exportBookmarks(status: HTMLElement) {
   try {
-    const { pages } = await library.load();
+    const { pages } = await library.loadList();
     const url = URL.createObjectURL(new Blob([toBookmarksHtml(pages)], { type: 'text/html' }));
     el('a', { href: url, download: `bookmarks-${new Date().toISOString().slice(0, 10)}.html` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);

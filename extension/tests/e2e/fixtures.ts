@@ -135,6 +135,28 @@ export async function holdFiles(page: Page): Promise<() => Promise<void>> {
   return () => page.evaluate(() => { dispatchEvent(new Event('release-files')); });
 }
 
+/** Makes every read of one table wait, as a long import does, until the returned function is called. */
+export async function holdReads(context: BrowserContext, table: 'annotations' | 'collections'): Promise<() => Promise<void>> {
+  const other = await open(context, 'offscreen.html');
+  await other.evaluate(async (table) => {
+    const request = indexedDB.open('library');
+    await new Promise((done, fail) => { request.onsuccess = done; request.onerror = fail; });
+    const store = request.result.transaction(table, 'readwrite').objectStore(table);
+    let released = false;
+    addEventListener('release', () => { released = true; });
+    // A transaction stays open for as long as it is asked for something.
+    await new Promise<void>((started) => {
+      const again = () => {
+        started();
+        if (released) request.result.close();
+        else store.count('none').onsuccess = again;
+      };
+      store.count('none').onsuccess = again;
+    });
+  }, table);
+  return () => other.evaluate(() => { dispatchEvent(new Event('release')); });
+}
+
 export function backupFiles(profile: Profile): string[] {
   const folder = path.join(profile.downloads, 'ineedaname-backups');
   return fs.existsSync(folder) ? fs.readdirSync(folder).sort().map((f) => path.join(folder, f)) : [];

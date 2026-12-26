@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { toBookmarksHtml } from '../../src/backup/bookmarks-html';
 import { openBackup, writeBackup } from '../../src/backup/format';
 import type { Snapshot } from '../../src/store/types';
 import { makeLibrary } from '../support/generate';
-import { backupFiles, expect, holdFiles, open, restore, savePage, test, url } from './fixtures';
+import { backupFiles, expect, holdFiles, holdReads, open, restore, savePage, test, url } from './fixtures';
 
 const read = async (file: string) => (await openBackup(new Blob([fs.readFileSync(file)]))).data;
 const byId = (data: Snapshot) => ({
@@ -45,6 +47,31 @@ test('restoring over a library backs it up first', async ({ context, profile }) 
   expect((await read(safety ?? '')).pages.map((p) => p.key)).toEqual(['example.com/mine']);
   const library = await open(context, 'library.html');
   await expect(library.getByText('5 items')).toBeVisible();
+});
+
+test('the bookmark export and the restore question are right without reading any highlight', async ({ context, profile }) => {
+  const data = makeLibrary(10, 80);
+  // Deletion records, which neither of them counts: a page and its 8 highlights.
+  const [gone] = data.pages;
+  if (!gone) throw new Error('empty');
+  gone.deleted = gone.stamps.url;
+  for (const a of data.annotations) if (a.pageKey === gone.key) a.deleted = gone.deleted;
+  await (await restore(context, data)).close();
+  const release = await holdReads(context, 'annotations');
+  const options = await open(context, 'options.html');
+
+  await options.getByRole('button', { name: 'Export bookmarks' }).click();
+  await expect(options.getByText('Exported 9 bookmarks.')).toBeVisible();
+  const exported = () => fs.readdirSync(profile.downloads).filter((f) => /^bookmarks-.*\.html$/.test(f));
+  await expect.poll(exported).toHaveLength(1);
+  expect(fs.readFileSync(path.join(profile.downloads, exported()[0] ?? ''), 'utf8')).toBe(toBookmarksHtml(byId(data).pages.filter((p) => p !== gone)));
+
+  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
+  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await expect(options.getByText('Restoring replaces your library, which holds 9 pages, 72 highlights and notes and 9 collections.', { exact: false })).toBeVisible();
+  await release();
+  await options.getByRole('button', { name: 'Back up and replace my library' }).click();
+  await expect(options.getByText(/^Restored 5 pages/)).toBeVisible();
 });
 
 test('takes no second backup while the first is being checked, and another after a bad one', async ({ context }) => {

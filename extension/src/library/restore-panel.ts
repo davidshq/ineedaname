@@ -21,16 +21,17 @@ export function restorePanel(library: Library, onDone: () => void) {
   };
 
   async function ask(backup: OpenedBackup) {
-    const now = await library.load();
-    const isEmpty = !now.pages.length && !now.annotations.length && !now.collections.length;
+    const { pages, searchText, collections, change } = await library.loadList();
+    const now = { pages: pages.length, annotations: searchText.reduce((n, row) => n + row.count, 0), collections: collections.length };
+    const isEmpty = !now.pages && !now.annotations && !now.collections;
     status.textContent = '';
     panel.hidden = false;
     panel.replaceChildren(
       el('h3', {}, `Backup from ${dayAndTime(backup.createdAt)}`),
       el('p', {}, `It holds ${describe(backup.counts)}.`),
-      isEmpty ? '' : el('p', {}, `Restoring replaces your library, which holds ${describe({ pages: now.pages.length, annotations: now.annotations.length, collections: now.collections.length })}. It will be backed up first.`),
+      isEmpty ? '' : el('p', {}, `Restoring replaces your library, which holds ${describe(now)}. It will be backed up first.`),
       el('div', { class: 'row' },
-        button(isEmpty ? 'Restore' : 'Back up and replace my library', () => void run(backup, isEmpty, now.change), 'primary'),
+        button(isEmpty ? 'Restore' : 'Back up and replace my library', () => void run(backup, isEmpty, change), 'primary'),
         button('Cancel', () => { reset(); status.textContent = 'Restore cancelled. Nothing was changed.'; })),
     );
   }

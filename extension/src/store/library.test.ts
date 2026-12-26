@@ -374,6 +374,14 @@ describe('search text', () => {
     expect((await library.loadList()).pages.map((p) => p.key)).toEqual([A]);
   });
 
+  it('is loaded with the pages and the change counter, and counts what is not deleted', async () => {
+    await library.deletePage(B);
+    const [list, all] = [await library.loadList(), await library.load()];
+    expect({ pages: list.pages, collections: list.collections, change: list.change }).toEqual({ pages: all.pages, collections: all.collections, change: all.change });
+    expect(list.change).toBe(4);
+    expect(list.searchText.reduce((n, r) => n + r.count, 0)).toBe(all.annotations.length);
+  });
+
   it('stays as it was when a change fails', async () => {
     const before = await texts();
     const bad = importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: 'missing', collections: [] }] });
