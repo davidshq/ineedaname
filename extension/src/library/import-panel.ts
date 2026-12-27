@@ -28,6 +28,12 @@ function removedList({ removed }: ImportPlan) {
     lines(...removed.map(nameOf)));
 }
 
+/** How many known highlights gain each. */
+const gainingHighlights = ({ changedAnnotations }: ImportPlan) => ({
+  collections: changedAnnotations.filter((a) => a.changes.collections).length,
+  note: changedAnnotations.filter((a) => a.changes.note).length,
+});
+
 /** Names what the file has that the library does not take, so that nothing is lost without a word. */
 function leftOutList({ leftOut }: ImportPlan) {
   if (!leftOut.length) return '';
@@ -53,6 +59,7 @@ export function importPanel(library: Library, onDone: () => void) {
     const [data, settings] = await Promise.all([library.load(), library.settings()]);
     const plan = planImport(source, data, settings.privateByDefault);
     const { counts: c } = plan;
+    const gaining = gainingHighlights(plan);
     const nothing = changesNothing(plan);
     const nothingNew = plan.removed.length ? 'There is nothing to add from this file' : 'Everything in this file is already in your library';
     status.textContent = '';
@@ -65,14 +72,16 @@ export function importPanel(library: Library, onDone: () => void) {
         c.newAnnotations > 0 && `${count(c.newAnnotations, 'new highlight or note', 'new highlights and notes')}`,
         plan.newCollections.length > 0 && count(plan.newCollections.length, 'new collection'),
         plan.changedCollections.length > 0 && `${count(plan.changedCollections.length, 'collection')} moving inside another`,
-        plan.changedAnnotations.length > 0 && `${count(plan.changedAnnotations.length, 'highlight')} gaining collections`,
+        gaining.collections > 0 && `${count(gaining.collections, 'highlight')} gaining collections`,
+        gaining.note > 0 && `${count(gaining.note, 'highlight')} gaining a note`,
         c.matched > 0 && `${count(c.matched, 'page')} already in your library, ${c.changed.toLocaleString()} of them gaining tags, dates or other details`,
         c.repeats > 0 && `${count(c.repeats, 'entry', 'entries')} repeating a page in the same file, which will be combined`,
+        c.toInbox > 0 && `${count(c.toInbox, 'page')} going to your inbox, because the file marks them to read later`,
       ),
       skippedList(plan),
       removedList(plan),
       leftOutList(plan),
-      nothing ? '' : el('p', { class: 'soft' }, 'Imported pages go straight to your library, not to your inbox.'),
+      nothing ? '' : el('p', { class: 'soft' }, `${c.toInbox ? 'All other' : 'Imported'} pages go straight to your library, not to your inbox.`),
       el('div', { class: 'row' },
         nothing ? '' : button('Import', () => void run(source, plan), 'primary'),
         button(nothing ? 'Close' : 'Cancel', () => { reset(); if (!nothing) status.textContent = 'Import cancelled. Nothing was changed.'; })),
@@ -86,12 +95,15 @@ export function importPanel(library: Library, onDone: () => void) {
     try {
       await library.applyImport(plan);
       const { counts: c } = plan;
+      const { note } = gainingHighlights(plan);
       reset();
       status.textContent = 'Import finished.';
       panel.hidden = false;
       panel.replaceChildren(el('h3', {}, 'Import finished'), lines(
         `Added ${count(c.newPages, 'page')} and ${count(c.newAnnotations, 'highlight or note', 'highlights and notes')}`,
         `Combined ${count(c.repeats + c.changed, 'entry', 'entries')} with pages already there`,
+        note > 0 && `Added a note to ${count(note, 'highlight')} already there`,
+        c.toInbox > 0 && `Put ${count(c.toInbox, 'page')} in your inbox`,
         `Skipped ${count(plan.skipped.length, 'entry', 'entries')}`,
       ), skippedList(plan), removedList(plan), leftOutList(plan), el('div', { class: 'row' }, el('a', { class: 'button', href: '/library.html' }, 'Open library')));
       await announceChange(null);
@@ -131,6 +143,6 @@ export function importPanel(library: Library, onDone: () => void) {
   });
 
   return el('div', {},
-    el('p', {}, "Bring in a bookmark file from Diigo or a browser (.html), or library.json from Memex 1. You'll see what will be added before anything changes."),
+    el('p', {}, "Bring in a bookmark file from Diigo or a browser (.html), library.json from Memex 1, or diigo-import.json from the Diigo script. You'll see what will be added before anything changes."),
     el('div', { class: 'field' }, el('label', { for: file.id }, 'File to import'), file), status, problem, panel);
 }

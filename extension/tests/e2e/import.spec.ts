@@ -89,6 +89,34 @@ test('leaves out pages that were deleted or moved, and lists them before and aft
   await expect(library.getByRole('option', { name: /Page old/ })).toHaveCount(1);
 });
 
+test('brings Diigo highlights to a saved page, and puts it in the inbox if it is marked to read later', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  const run = async (highlights: object[], inbox: boolean) => {
+    const pages = [{ url: 'https://example.com/d', title: 'From Diigo', description: '', tags: [], saved: '2020-01-02T03:04:05.000Z', private: true, ...(inbox ? { inbox } : {}), annotations: highlights }];
+    await choose(page, 'diigo-import.json', JSON.stringify({ format: 'ineedaname-import', version: 1, source: 'diigo', collections: [], pages }));
+  };
+  const one = { id: '1', quote: '<p>Fish &amp; <b>chips</b></p>', note: '', created: null, edited: null, original: { place: 1 } };
+  await run([one], false);
+  await expect(page.getByText('Imported pages go straight to your library, not to your inbox.')).toBeVisible();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 1 page and 1 highlight or note')).toBeVisible();
+
+  await run([{ ...one, note: 'With salt' }, { ...one, id: '2', quote: 'Peas', original: { place: 2 } }], true);
+  for (const line of ['1 new highlight or note', '1 highlight gaining a note', '1 page going to your inbox, because the file marks them to read later']) {
+    await expect(page.getByText(line, { exact: true })).toBeVisible();
+  }
+  await expect(page.getByText('All other pages go straight to your library')).toBeVisible();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added a note to 1 highlight already there')).toBeVisible();
+  await expect(page.getByText('Put 1 page in your inbox')).toBeVisible();
+
+  const library = await open(context, 'library.html');
+  await library.getByRole('button', { name: /^Inbox/ }).click();
+  await library.getByRole('option', { name: /From Diigo/ }).click();
+  const details = library.getByRole('complementary');
+  for (const words of ['2 highlights', 'Fish & chips', 'With salt', 'Peas']) await expect(details.getByText(words, { exact: true })).toBeVisible();
+});
+
 test('works the preview out again if the library changed meanwhile', async ({ context }) => {
   const page = await open(context, 'options.html');
   const first = makeLibrary(1).pages[0]?.url ?? '';

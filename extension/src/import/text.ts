@@ -34,3 +34,15 @@ export function htmlToText(html: string): string {
     .replace(/\n{2,}/g, '\n')
     .trim();
 }
+
+/** Styles and scripts with what is in them, tags such as Word's <o:p>, and a tag with an attribute that the end cut off. */
+const NOT_TEXT = /<(style|script)\b[^>]*>.*?<\/\1>|<\/?[a-z]+:[a-z]+(?:\s[^>]*)?\/?>|<[a-z][a-z0-9-]*\s+[a-z-]+=[^>]*$/gis;
+
+/**
+ * Readable plain text from a source that always gives HTML, so that entities count even where there are no tags.
+ * Without tags, the line breaks are kept as they are. The result must never be used as HTML.
+ */
+export function fragmentToText(html: string): string {
+  const rest = html.replace(NOT_TEXT, '');
+  return rest.search(TAG) >= 0 ? htmlToText(rest) : decodeEntities(rest).trim();
+}

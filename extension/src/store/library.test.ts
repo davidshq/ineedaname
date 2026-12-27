@@ -360,7 +360,7 @@ describe('search text', () => {
   });
 
   it('includes what a later import adds', async () => {
-    await importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: '3', collections: ['d'] }] });
+    await importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: '3', changes: { collections: ['d'] } }] });
     expect((await texts())[B]).toMatchObject({ count: 2, text: 'other\n\nlater\n', collections: ['d'] });
     await expectRightSearchText();
   });
@@ -415,7 +415,7 @@ describe('search text', () => {
 
   it('stays as it was when a change fails', async () => {
     const before = await texts();
-    const bad = importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: 'missing', collections: [] }] });
+    const bad = importing({ newAnnotations: [{ id: '4', fields: highlight(B, 'Later') }], changedAnnotations: [{ id: 'missing', changes: { collections: [] } }] });
     await expect(bad).rejects.toThrow(LibraryChangedError);
     expect(await texts()).toEqual(before);
   });

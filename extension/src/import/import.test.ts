@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { toBookmarksHtml } from '../backup/bookmarks-html';
 import { Library } from '../store/library';
 import { readBookmarks } from './bookmarks';
-import { readMemex } from './memex';
+import { readConverted, readMemex } from './memex';
 import { planImport, type ImportEntry, type ImportFile } from './plan';
 import { readImportFile } from './read';
-import { htmlToText } from './text';
+import { fragmentToText, htmlToText } from './text';
 
 const HEAD = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>B</TITLE><H1>B</H1>\n';
 const DIIGO = `${HEAD}<DL><p>
@@ -60,6 +60,14 @@ const FULL = {
     { ...MEMEX.pages[1], preview: 'javascript:alert(1)', text: 'words', mystery: 3, annotations: [] },
   ],
 };
+
+const highlight = (id: string, over: object = {}) =>
+  ({ id, quote: `Words of ${id}`, note: '', created: '2020-01-02T03:04:05.000Z', edited: null, original: { place: 1 }, ...over });
+/** As tools/diigo-convert.ts writes it. */
+const diigo = (...pages: object[]) => ({
+  format: 'ineedaname-import', version: 1, source: 'diigo', collections: [],
+  pages: pages.map((p) => ({ url: 'https://example.com/b', title: 'B from Diigo', description: '', tags: [], saved: '2021-01-01T00:00:00.000Z', private: false, annotations: [], ...p })),
+});
 
 let n = 0;
 const file = (entries: ImportEntry[]): ImportFile => ({ entries, collections: [], leftOut: [] });
@@ -194,7 +202,144 @@ describe('details that the first Memex import left out', () => {
   });
 });
 
+describe('Diigo highlights', () => {
+  it('are added to a page already saved, whose title and saved date do not change', async () => {
+    const library = fresh();
+    await importInto(library, readBookmarks(DIIGO));
+    const before = await library.getPage('example.com/b');
+    const plan = await importInto(library, readConverted(diigo({ annotations: [
+      highlight('1', { quote: '<p>Some <b>words</b></p>', note: 'A &amp; B', edited: '2022-01-01T00:00:00.000Z', original: { place: 7 } }),
+    ] })));
+    expect(plan.counts).toMatchObject({ newPages: 0, matched: 1, changed: 0, toInbox: 0, newAnnotations: 1 });
+    expect(plan.leftOut).toEqual([]);
+    expect(await library.getPage('example.com/b')).toEqual(before);
+    const [added] = await library.annotationsFor('example.com/b');
+    expect(added).toMatchObject({
+      id: 'diigo:1', source: 'diigo', quote: 'Some words', note: 'A & B', color: null, selector: null, collections: [],
+      createdAt: Date.parse('2020-01-02T03:04:05Z'), updatedAt: Date.parse('2022-01-01'),
+      original: { quote: '<p>Some <b>words</b></p>', note: 'A &amp; B', place: 7 },
+    });
+  });
+
+  it('keep the title and take the earlier saved date, whichever side has it', async () => {
+    for (const [saved, kept] of [['2001-01-01T00:00:00.000Z', Date.parse('2001-01-01')], ['2021-01-01T00:00:00.000Z', 1_222_032_949_000]] as const) {
+      const library = fresh();
+      await importInto(library, readBookmarks(DIIGO));
+      await importInto(library, readConverted(diigo({ saved })));
+      expect(await library.getPage('example.com/b')).toMatchObject({ title: 'The <INPUT> element', savedAt: kept });
+    }
+  });
+
+  it('bring a page that was never saved, with its details, and invent no date', async () => {
+    const library = fresh();
+    await importInto(library, readConverted(diigo(
+      { description: 'About', tags: ['one'], annotations: [highlight('1', { created: null })] },
+      { url: 'https://example.com/unsaid', private: undefined },
+    )), true);
+    expect(await library.getPage('example.com/b')).toMatchObject({
+      title: 'B from Diigo', description: 'About', tags: ['one'], private: false, inbox: 0, savedAt: Date.parse('2021-01-01'),
+    });
+    expect((await library.getPage('example.com/unsaid'))?.private).toBe(true);
+    expect((await library.annotationsFor('example.com/b')).map((a) => [a.createdAt, a.updatedAt])).toEqual([[null, null]]);
+  });
+
+  it('are shown as plain text, also with entities alone or a tag that was cut off', () => {
+    for (const [html, plain] of [
+      ['Fish &amp; chips\n\n&lt;b&gt; is a tag', 'Fish & chips\n\n<b> is a tag'],
+      ['<p>One<p>Two', 'One\nTwo'],
+      ['Words <a href="https://example.com/a', 'Words'],
+      ['<b>Words</b> and <img alt="', 'Words and'],
+      ['Word<o:p></o:p>s', 'Words'],
+      ['<style>p { color: red }</style><p>Words</p>', 'Words'],
+      ['a < b and x <y', 'a < b and x <y'],
+      ['  Plain\n\nwords ', 'Plain\n\nwords'],
+    ] as const) expect(fragmentToText(html)).toBe(plain);
+    const [page] = readConverted(diigo({ annotations: [highlight('1', { quote: ' Plain ' }), highlight('2', { quote: 'A &gt; B' })] })).entries;
+    expect(page?.annotations.map((a) => a.original)).toEqual([{ place: 1 }, { quote: 'A &gt; B', place: 1 }]);
+  });
+
+  it('that hold no text are left out and named, but not one with a comment', () => {
+    const { entries, leftOut } = readConverted(diigo({ annotations: [highlight('1', { quote: '<p></p>' }), highlight('2', { quote: '<p></p>', note: 'Mine' })] }));
+    expect(entries[0]?.annotations.map((a) => a.id)).toEqual(['diigo:2']);
+    expect(leftOut).toEqual([{ what: 'highlights without any text', count: 1, from: 'highlight' }]);
+  });
+
+  it('are refused in a file that is not as expected', () => {
+    for (const wrong of [{ version: 2 }, { source: undefined }, { source: 'memex' }, { source: 'a:b' }, { pages: {} }]) {
+      expect(() => readConverted({ ...diigo(), ...wrong })).toThrow("This converted file isn't in the expected layout");
+    }
+    expect(() => readConverted(diigo({ annotations: [{}] }))).toThrow('Highlight 1 on page 1 in this converted file');
+  });
+
+  it('from a newer file add only what is new, and stay when it lacks them', async () => {
+    const library = fresh();
+    await importInto(library, readConverted(diigo({ annotations: ['1', '2'].map((id) => highlight(id)) })));
+    const before = await library.annotationsFor('example.com/b');
+    const plan = await importInto(library, readConverted(diigo({ annotations: ['2', '3', '4', '5'].map((id) => highlight(id)) })));
+    expect(plan).toMatchObject({ changedPages: [], changedAnnotations: [], counts: { newAnnotations: 3 } });
+    const after = await library.annotationsFor('example.com/b');
+    expect(after).toHaveLength(5);
+    expect(after).toEqual(expect.arrayContaining(before));
+  });
+
+  it('gain a comment that was added later, but keep a note they have', async () => {
+    const library = fresh();
+    await importInto(library, readConverted(diigo({ annotations: [highlight('1', { quote: '<b>One</b>' }), highlight('2', { note: 'Mine' })] })));
+    const [one, two] = await library.annotationsFor('example.com/b');
+    const newer = readConverted(diigo({ annotations: [
+      highlight('1', { quote: '<b>One</b>', note: 'Later &amp; new', edited: '2023-01-01T00:00:00.000Z' }), highlight('2', { note: 'Other' }),
+    ] }));
+    expect((await importInto(library, newer)).changedAnnotations).toHaveLength(1);
+    const [first, second] = await library.annotationsFor('example.com/b');
+    expect(second).toEqual(two);
+    expect(first).toEqual({
+      ...one, note: 'Later & new', updatedAt: Date.parse('2023-01-01'), original: { quote: '<b>One</b>', note: 'Later &amp; new', place: 1 }, stamps: expect.anything() as object,
+    });
+    expect(first?.stamps.note).not.toEqual(one?.stamps.note);
+    expect(first?.stamps.quote).toEqual(one?.stamps.quote);
+    expect((await library.loadList()).searchText[0]?.text).toContain('later & new');
+    const settled = await library.snapshot();
+    await importInto(library, newer);
+    expect(await library.snapshot()).toEqual(settled);
+  });
+
+  it('gain what two copies in one file add', async () => {
+    const library = fresh();
+    await importInto(library, readConverted(diigo({ annotations: [highlight('1')] })));
+    const plan = await importInto(library, readConverted(diigo({ annotations: [highlight('1', { note: 'Note' }), highlight('1', { spaces: ['C'] })] })));
+    expect(plan.changedAnnotations).toHaveLength(1);
+    const [only] = await library.annotationsFor('example.com/b');
+    expect(only).toMatchObject({ note: 'Note', collections: [expect.any(String)] });
+  });
+
+  it('put pages marked to read later in the inbox, and count those that were not there', async () => {
+    const library = fresh();
+    await importInto(library, readBookmarks(DIIGO));
+    await library.savePage({ url: 'https://example.com/waiting', title: 'W', description: '', tags: [], collections: [], private: true });
+    await library.savePage({ url: 'https://example.com/gone', title: 'G', description: '', tags: [], collections: [], private: true });
+    await library.deletePage('example.com/gone');
+    const file = readConverted(diigo(...['b', 'new', 'waiting', 'gone'].map((p) => ({ url: `https://example.com/${p}`, inbox: true, saved: null })), { url: 'https://example.com/other' }));
+    const plan = await importInto(library, file);
+    expect(plan.counts).toMatchObject({ newPages: 2, matched: 2, changed: 0, toInbox: 2 });
+    const inbox = (await library.load()).pages.filter((p) => p.inbox === 1).map((p) => p.key).sort();
+    expect(inbox).toEqual(['example.com/b', 'example.com/new', 'example.com/waiting']);
+    expect((await importInto(library, file)).counts.toInbox).toBe(0);
+  });
+
+  it('do not lend their extra fields to Memex files', () => {
+    const { entries, leftOut } = readMemex(memex([{ url: 'https://example.com/b', inbox: true, private: true, annotations: [annotation('1', { quote: 'A &amp; B', original: { place: 1 } })] }]));
+    expect(entries[0]).toMatchObject({ private: null, inbox: false, annotations: [{ quote: 'A &amp; B', original: null }] });
+    expect(leftOut.map((l) => l.what).sort()).toEqual(['inbox', 'original', 'private']);
+  });
+});
+
 describe('choosing a file', () => {
+  it('takes both kinds of JSON file', async () => {
+    const read = async (value: object) => (await readImportFile(new Blob([JSON.stringify(value)]))).entries[0]?.annotations[0]?.source;
+    expect(await read(diigo({ annotations: [highlight('1')] }))).toBe('diigo');
+    expect(await read(MEMEX)).toBe('memex-1');
+  });
+
   it('refuses anything else and says what it takes', async () => {
     for (const other of ['hello', '{"a":1}', '<html></html>', 'PK\u0003\u0004']) {
       await expect(readImportFile(new Blob([other]))).rejects.toThrow('Choose a bookmark file');

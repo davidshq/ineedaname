@@ -7,7 +7,7 @@ The system SHALL import a file of Diigo highlights, attaching each highlight, wi
 
 #### Scenario: Page already saved
 - **WHEN** the file has highlights for a page in the library
-- **THEN** they are added to that item, and its title and saved date do not change
+- **THEN** they are added to that item, its title does not change, and it keeps the earlier of the two saved dates
 
 #### Scenario: Page not saved yet
 - **WHEN** the file has a page that was never in the library

@@ -2,7 +2,7 @@
  * Works out what an import would do, without doing it. The preview and the
  * write both use this one result, so what the user approves is what happens.
  */
-import { same, type ImportChanges } from '../store/library';
+import { same, type AnnotationGains, type ImportChanges } from '../store/library';
 import { cleanName, cleanTags } from '../store/names';
 import { isInside } from '../store/tree';
 import type { AnnotationFields, LibraryData, PageFields } from '../store/types';
@@ -22,6 +22,8 @@ export interface ImportEntry {
   tags: string[];
   collections: string[];
   private: boolean | null;
+  /** True if the file marks the page for the inbox. Only then does an import touch the inbox. */
+  inbox?: boolean;
   savedAt: number | null;
   annotations: ImportAnnotation[];
   /** When the page was put in each collection, by name. */
@@ -66,8 +68,10 @@ export interface ImportPlan extends ImportChanges {
     repeats: number;
     /** Pages already in the library. */
     matched: number;
-    /** Matched pages that gain something. */
+    /** Matched pages that gain something. Going to the inbox does not count. */
     changed: number;
+    /** Pages that are not in the inbox now and will be. */
+    toInbox: number;
     newAnnotations: number;
   };
   skipped: SkippedEntry[];
@@ -84,7 +88,8 @@ export function planImport(
   privateByDefault: boolean,
 ): ImportPlan {
   const existing = new Map(library.pages.map((p) => [p.key, p]));
-  const knownAnnotations = new Map(library.annotations.map((a) => [a.id, a.collections]));
+  const knownAnnotations = new Map<string, Omit<AnnotationFields, 'pageKey'>>(library.annotations.map((a) => [a.id, a]));
+  const gains = new Map<string, AnnotationGains>();
   const collectionIds = new Map(library.collections.map((c) => [c.name.toLowerCase(), c.id]));
   const parentOf = new Map(library.collections.map((c) => [c.id, c.parent]));
   const drafts = new Map<string, Draft>();
@@ -96,7 +101,7 @@ export function planImport(
     changedAnnotations: [],
     newCollections: [],
     changedCollections: [],
-    counts: { entries: entries.length, newPages: 0, repeats: 0, matched: 0, changed: 0, newAnnotations: 0 },
+    counts: { entries: entries.length, newPages: 0, repeats: 0, matched: 0, changed: 0, toInbox: 0, newAnnotations: 0 },
     skipped: [],
     removed: [],
     leftOut,
@@ -147,7 +152,7 @@ export function planImport(
       tags: cleanTags(entry.tags),
       collections: collectionIdsOf(entry.collections),
       private: entry.private ?? privateByDefault,
-      inbox: 0,
+      inbox: entry.inbox ? 1 : 0,
       savedAt: entry.savedAt,
       ...blankPageDetails(),
       ...entry.details,
@@ -167,13 +172,16 @@ export function planImport(
       const inCollections = [...new Set(collectionIdsOf(fields.collections))];
       const known = knownAnnotations.get(id);
       if (known) {
-        const all = [...new Set([...known, ...inCollections])];
-        if (all.length > known.length) plan.changedAnnotations.push({ id, collections: all });
+        const gained = gainsOf(known, { ...fields, collections: inCollections });
+        if (Object.keys(gained).length === 0) continue;
+        // Together with what an earlier copy in the same file added.
+        gains.set(id, { ...gains.get(id), ...gained });
+        knownAnnotations.set(id, { ...known, ...gained });
       } else {
-        plan.newAnnotations.push({ id, fields: { ...fields, collections: inCollections, pageKey: key } });
+        const added = { ...fields, collections: inCollections };
+        plan.newAnnotations.push({ id, fields: { ...added, pageKey: key } });
+        knownAnnotations.set(id, added);
       }
-      // A second copy in the same file adds nothing.
-      knownAnnotations.set(id, [...new Set([...(known ?? []), ...inCollections])]);
     }
   }
 
@@ -187,13 +195,29 @@ export function planImport(
     const changes = differences(old, fields);
     if (Object.keys(changes).length) plan.changedPages.push({ key, changes });
   }
+  plan.changedAnnotations = [...gains].map(([id, changes]) => ({ id, changes }));
   plan.counts.newPages = plan.newPages.length;
-  plan.counts.changed = plan.changedPages.length;
+  plan.counts.changed = plan.changedPages.filter((p) => Object.keys(p.changes).some((f) => f !== 'inbox')).length;
+  plan.counts.toInbox = [...plan.newPages.map((p) => p.fields), ...plan.changedPages.map((p) => p.changes)].filter((f) => f.inbox === 1).length;
   plan.counts.newAnnotations = plan.newAnnotations.length;
   return plan;
 }
 
-/** Adds what the incoming page knows. What is already there wins, except that private and the earliest date do. */
+/** What a known highlight gains from another copy of it: collections, and a note if it has none. */
+function gainsOf(known: Omit<AnnotationFields, 'pageKey'>, incoming: Omit<AnnotationFields, 'pageKey'>): AnnotationGains {
+  const collections = [...new Set([...known.collections, ...incoming.collections])];
+  const { note, updatedAt, original } = incoming;
+  return {
+    ...(collections.length > known.collections.length ? { collections } : {}),
+    ...(note && !known.note ? {
+      note,
+      ...(updatedAt === null ? {} : { updatedAt }),
+      ...(original?.note === undefined ? {} : { original: { ...known.original, note: original.note } }),
+    } : {}),
+  };
+}
+
+/** Adds what the incoming page knows. What is already there wins, except that private, the inbox and the earliest date do. */
 function combine(before: PageFields, incoming: PageFields, isPrivate: boolean | null): PageFields {
   const dates = [before.savedAt, incoming.savedAt].filter((d) => d !== null);
   return {
@@ -203,7 +227,7 @@ function combine(before: PageFields, incoming: PageFields, isPrivate: boolean | 
     tags: cleanTags([...before.tags, ...incoming.tags]),
     collections: [...new Set([...before.collections, ...incoming.collections])],
     private: before.private || isPrivate === true,
-    inbox: before.inbox,
+    inbox: before.inbox || incoming.inbox,
     savedAt: dates.length ? Math.min(...dates) : null,
     collectionDates: { ...incoming.collectionDates, ...before.collectionDates },
     authors: before.authors.length ? before.authors : incoming.authors,

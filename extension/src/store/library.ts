@@ -47,14 +47,17 @@ export interface ListData {
   collections: CollectionRecord[];
 }
 
+/** What an import can add to a known highlight. */
+export type AnnotationGains = Partial<Pick<AnnotationFields, 'collections' | 'note' | 'updatedAt' | 'original'>>;
+
 export interface ImportChanges {
   /** Change counter when the plan was made. */
   basedOn: number;
   newPages: { key: string; fields: PageFields }[];
   changedPages: { key: string; changes: Partial<PageFields> }[];
   newAnnotations: { id: string; fields: AnnotationFields }[];
-  /** Known highlights that gain collections. */
-  changedAnnotations: { id: string; collections: string[] }[];
+  /** Known highlights that gain collections or a note, each of them once. */
+  changedAnnotations: { id: string; changes: AnnotationGains }[];
   newCollections: { id: string; name: string; parent: string | null }[];
   /** Known collections that gain a parent. */
   changedCollections: { id: string; parent: string }[];
@@ -450,10 +453,12 @@ export class Library {
       }
       for (const batch of batches(plan.changedAnnotations)) {
         const old = await this.annotations.bulkGet(batch.map((a) => a.id));
-        await this.putAnnotations(batch.map(({ collections }, i) => {
+        await this.putAnnotations(batch.map(({ changes }, i) => {
           const current = old[i];
           if (!current || current.deleted !== null) throw new LibraryChangedError();
-          return { ...current, collections, stamps: { ...current.stamps, collections: stamp } };
+          const stamps = { ...current.stamps };
+          for (const f of Object.keys(changes) as (keyof AnnotationGains)[]) stamps[f] = stamp;
+          return { ...current, ...changes, stamps };
         }));
       }
     });

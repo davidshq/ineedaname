@@ -49,8 +49,11 @@ export interface AnnotationFields {
   /** Position data for drawing the highlight later, exactly as its source wrote it. */
   selector: unknown;
   source: string;
-  /** Source markup, kept when quote or note was converted from HTML. Never render it. */
-  original: { quote?: string; note?: string } | null;
+  /**
+   * What its source had and the other fields do not: the markup, when quote or note was converted from HTML, which
+   * must never be rendered, and its place among the highlights of the page.
+   */
+  original: { quote?: string; note?: string; place?: number } | null;
   /** Ids of collections the highlight itself is in, whether or not its page is. */
   collections: string[];
 }
