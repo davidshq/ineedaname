@@ -118,6 +118,18 @@ The limits in the specs, measured in task 3.6 by `extension/tests/e2e/speed.spec
 
 With the backup built on the page's own thread again, the longest pause is 644 ms and the test fails.
 
+**The trial on a copy of the real library, task 5.2, 2026-12-27:** the backup made after task 5.1 was restored into an empty Chromium profile, and `diigo-import.json` was imported there with the build from task 5.1. It added 244,770 highlights, moved 27 pages to the inbox, and left out 24 highlights without text, as predicted. A separate script compared the backups from before and after with the file. No page lost or changed anything but the inbox mark, all 13,513 earlier highlights are the same, and every new one has the text, note, dates, place and page that the file gives. Importing the file again adds nothing. Three highlights show a malformed tag as text; what Diigo gave is kept.
+
+| | Limit | Real library |
+| --- | --- | --- |
+| Open the library | 2 s | 1.1 to 1.3 s |
+| Open it at startup with a backup due | 2 s | 1.3 s |
+| Slowest search | 200 ms | 53 ms |
+| Slowest search during a backup | 200 ms | 67 ms |
+| Longest pause that a backup causes | 100 ms | 16 ms |
+
+The preview took 2.8 s, the import 33 s, and a backup 11 s, at 78 MB. The profile was on a disk in memory, so a first start from a real disk may be slower.
+
 **Restoring accepts any stamp.** The clock code refuses stamps more than a year ahead, which protects a sync from one bad device. A user's own backup is not a stranger's data, so restoring sets the clock to the latest stamp in the file. This is done in the store; the shared clock file is unchanged.
 
 **Browser tests build with their own mode,** which gives them their own output folder.
@@ -127,7 +139,7 @@ With the backup built on the page's own thread again, the longest pause is 644 m
 - [`searchText` gets out of step] -> One writer, one transaction, and the test above.
 - [An import leaves out a page the user wants back] -> The preview lists it, and it can be saved again by hand.
 - [The database upgrade runs on the only live library] -> Back up first. The upgrade is one transaction and only adds a table.
-- [14 automatic backups of about 61 MB take about 850 MB] -> Accepted, and to be stated in the README. The 46 MB in the table above came from made-up text that compressed too well.
+- [14 automatic backups of about 78 MB, as measured in task 5.2, take about 1.1 GB] -> Accepted, and stated in the README. The 46 MB in the table above came from made-up text that compressed too well.
 
 ## Migration Plan
 

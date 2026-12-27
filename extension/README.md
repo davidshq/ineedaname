@@ -98,8 +98,8 @@ Backups go to `ineedaname-backups` inside Chrome's download folder: once a day i
 whenever you choose **Back up now**. The 14 newest automatic ones are kept, and others are never deleted. Copy
 or sync that folder to keep backups somewhere other than this computer.
 
-- Backups grow with the library. With 60,000 pages and 250,000 highlights, each is about 60 MB, so the 14 automatic
-  ones take about 850 MB.
+- Backups grow with the library. With 57,000 pages and 258,000 highlights, each is about 78 MB, so the 14 automatic
+  ones take about 1.1 GB.
 - Backups are not encrypted, and they include private pages and notes.
 - If Chrome's "Ask where to save each file before downloading" is on, backups may wait for an answer. A failed
   or misplaced backup shows a warning in the library. A misplaced file is left where it is, and the next automatic

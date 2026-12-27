@@ -98,6 +98,10 @@ Restoring SHALL replace the library after the user confirms. If the library is n
 - **WHEN** the restore cannot finish
 - **THEN** the previous library is still in place
 
+#### Scenario: Clock was wrong when the backup was made
+- **WHEN** the computer's clock was years ahead when some items were saved, and has been corrected since
+- **THEN** the backup is restored, and later changes count as newer than everything in it
+
 ### Requirement: Portable bookmark export
 The system SHALL export saved pages in the standard bookmark HTML format with titles, addresses, dates, tags, and descriptions, and say that collections, highlights and notes are not included.
 
@@ -111,3 +115,14 @@ The system SHALL restore backups made by earlier versions of the extension, leav
 #### Scenario: Backup from before nested collections
 - **WHEN** a backup made before nesting and publication details existed is restored
 - **THEN** all of its pages, highlights, and collections are restored, with every collection at the top level
+
+### Requirement: Backups do not get in the way
+Making a backup of 60,000 items and 250,000 highlights MUST NOT stop an open extension page from responding for more than 100 milliseconds.
+
+#### Scenario: Search during a backup
+- **WHEN** the user searches while a backup is being made
+- **THEN** results appear within the usual limit
+
+#### Scenario: Library changes during a backup
+- **WHEN** a page is saved while a backup is being made
+- **THEN** the finished backup holds the library as of one moment, with or without that page

@@ -33,7 +33,7 @@
 
 ## 5. Going live
 
-- [ ] 5.1 With the user, back up, install the build in their everyday Edge profile, back up again, and verify that both backups hold the same records
-- [ ] 5.2 Restore that backup into a separate profile, import the real file, and verify the counts against the file, that no page lost anything, and the time limits
-- [ ] 5.3 With the user, import in the everyday profile, back up, and verify the backup against 5.2
-- [ ] 5.4 Verify that no file to be committed has anything from `imports/`, a password, or an API key
+- [x] 5.1 With the user, back up, install the build in their everyday Edge profile, back up again, and verify that both backups hold the same records
+- [x] 5.2 Restore that backup into a separate profile, import the real file, and verify the counts against the file, that no page lost anything, and the time limits
+- [x] 5.3 With the user, import in the everyday profile, back up, and verify the backup against 5.2
+- [x] 5.4 Verify that no file to be committed has anything from `imports/`, a password, or an API key
