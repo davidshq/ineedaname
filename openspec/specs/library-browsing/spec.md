@@ -84,6 +84,21 @@ When the user's own action on the library page replaces the control that has the
 - **WHEN** the user is asked whether to delete a page, and another page is saved from another tab
 - **THEN** the question is still open, with the focus where it was
 
+### Requirement: Edits are not lost by choosing another item
+When the user chooses another item while an edit form has unsaved changes, the system SHALL ask before discarding them. A form without changes SHALL close without a question.
+
+#### Scenario: Keep editing
+- **WHEN** the user chooses another item with unsaved changes, and then chooses to keep editing
+- **THEN** the form is still open with what was typed, and the edited item is still the selected one
+
+#### Scenario: Discard
+- **WHEN** the user chooses to discard the changes
+- **THEN** the other item is shown and the edited one is unchanged
+
+#### Scenario: Save in progress
+- **WHEN** the user chooses another item while the form is being saved
+- **THEN** the form stays open, says that it is still being saved, and does not offer to discard the changes
+
 ### Requirement: Collections
 The user SHALL be able to create, rename, and delete collections and place an item in any number of them. Deleting a collection MUST NOT delete its items.
 

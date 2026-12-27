@@ -1,4 +1,5 @@
 import { backupWarning } from '../backup/schedule';
+import { explain } from '../errors';
 import { requestBackup } from '../messages';
 import type { Library } from '../store/library';
 import { button, dayAndTime, el } from './dom';
@@ -16,6 +17,9 @@ export function backupStatus(library: Library) {
     text.textContent = 'Backing up...';
     try {
       await requestBackup('manual');
+    } catch (error) {
+      // The worker records its own failures, but here it stopped before it could. Recorded, so that refresh shows it.
+      await library.recordBackupFailure(explain(error, 'making the backup'));
     } finally {
       running = false;
       now.disabled = false;

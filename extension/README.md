@@ -129,6 +129,10 @@ refuses newer backups.
 it picks up the new build the next time it starts or reloads. Back up first, or build in a copy of this folder.
 `npm run e2e` builds into `.output/chrome-mv3-e2e` instead, so it never touches that build.
 
+The browser tests with a full-size library run last, one at a time, and only if the others pass. Close other heavy
+programs first, as one of them measures speed. To run only the others, which take under a minute, use
+`npm run e2e -- --project=quick`. A new test with a full-size library needs `full-size` in its name.
+
 Browser tests need Playwright's Chromium: `npx --no-install playwright install chromium`.
 
 `src/url/normalize.ts` and `src/store/hlc.ts` began as copies from the Seen extension. They are separate now, so change them here

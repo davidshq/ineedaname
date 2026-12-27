@@ -20,6 +20,10 @@ The user SHALL be able to create a backup at any time from the library and setti
 - **WHEN** the user chooses Back up now
 - **THEN** a backup file is saved to the backup folder and the time of the last backup is updated
 
+#### Scenario: Manual backup is interrupted
+- **WHEN** the browser stops the background worker before a manual backup is finished
+- **THEN** the page says that the backup didn't work and offers to try again
+
 ### Requirement: Automatic backup
 When automatic backup is on, the system SHALL create a backup once a day if the library has changed since the last one, and catch up when the browser next starts. It SHALL be on by default.
 

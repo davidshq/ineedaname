@@ -144,6 +144,59 @@ describe('collections', () => {
   });
 });
 
+describe('collections named while saving', () => {
+  const names = async () => (await library.listCollections()).map((c) => c.name);
+
+  it('are created with the page, or found whatever their letter case', async () => {
+    const known = await library.createCollection('Known');
+    const key = await library.savePage({ ...FIELDS, collections: [known], newCollections: ['known', 'New'] });
+    expect(await names()).toEqual(['Known', 'New']);
+    const { collections, collectionDates } = await page(key);
+    expect(collections).toHaveLength(2);
+    expect(collections[0]).toBe(known);
+    expect(collectionDates).toEqual(Object.fromEntries(collections.map((id) => [id, now])));
+  });
+
+  it('are not created when the save is refused', async () => {
+    await library.savePage(FIELDS);
+    await expect(library.savePage({ ...FIELDS, newCollections: ['New'] })).rejects.toThrow(AlreadySavedError);
+    await expect(library.savePage({ ...FIELDS, url: 'ftp://example.com', newCollections: ['New'] })).rejects.toThrow(CannotSaveError);
+    expect(await names()).toEqual([]);
+  });
+
+  it('are not created when an edit is refused, and replace the old ones when it is not', async () => {
+    await library.savePage(FIELDS);
+    const key = await library.savePage({ ...FIELDS, url: 'https://example.com/b', newCollections: ['Old'] });
+    await expect(library.editPage(key, { url: FIELDS.url, newCollections: ['New'] })).rejects.toThrow(AlreadySavedError);
+    expect(await names()).toEqual(['Old']);
+    await library.editPage(key, { collections: [], newCollections: ['New'] });
+    const added = (await library.listCollections()).find((c) => c.name === 'New')?.id ?? '';
+    expect(await page(key)).toMatchObject({ collections: [added], collectionDates: { [added]: now } });
+    await library.editPage(key, { collections: [] });
+    expect((await page(key)).collections).toEqual([]);
+  });
+
+  it('join the ones the page has, when only new ones are given', async () => {
+    const known = await library.createCollection('Known');
+    const key = await library.savePage({ ...FIELDS, collections: [known] });
+    await library.editPage(key, { newCollections: ['New'] });
+    const added = (await library.listCollections()).find((c) => c.name === 'New')?.id;
+    expect((await page(key)).collections).toEqual([known, added]);
+  });
+
+  it('do not bring back one that was deleted meanwhile', async () => {
+    const [gone, kept] = [await library.createCollection('Gone'), await library.createCollection('Kept')];
+    await library.deleteCollection(gone);
+    const key = await library.savePage({ ...FIELDS, collections: [gone, kept] });
+    expect(await page(key)).toMatchObject({ collections: [kept], collectionDates: { [kept]: now } });
+    await library.editPage(key, { collections: [kept, gone], newCollections: ['New'] });
+    const { collections, collectionDates } = await page(key);
+    expect(collections).not.toContain(gone);
+    expect(Object.keys(collectionDates).sort()).toEqual([...collections].sort());
+    expect(await names()).toEqual(['Kept', 'New']);
+  });
+});
+
 describe('nested collections', () => {
   const make = async (...names: string[]) => {
     const ids: string[] = [];

@@ -3,7 +3,7 @@ import { announceChange } from '../messages';
 import type { Library } from '../store/library';
 import type { AnnotationRecord, CollectionRecord } from '../store/types';
 import { button, confirmButton, count, day, el } from '../ui/dom';
-import { pageForm } from '../ui/page-form';
+import { pageForm, type PageForm } from '../ui/page-form';
 import { webAddress } from '../url/address';
 import type { Item } from './search';
 
@@ -23,9 +23,14 @@ export function detailsPane(o: {
   onClose: () => void;
 }) {
   let editing = false;
+  let saving = false;
+  /** The open edit form and where to ask about leaving it, once it is ready. */
+  let open: { form: PageForm; question: HTMLElement } | null = null;
 
   async function act(problem: HTMLElement, doing: string, work: () => Promise<{ keys: string[]; show: string | null }>) {
     problem.textContent = '';
+    saving = true;
+    open?.question.replaceChildren();
     try {
       const { keys, show } = await work();
       await announceChange(keys);
@@ -34,6 +39,9 @@ export function detailsPane(o: {
       refocus();
     } catch (error) {
       problem.textContent = explain(error, doing);
+      open?.question.replaceChildren();
+    } finally {
+      saving = false;
     }
   }
 
@@ -76,6 +84,7 @@ export function detailsPane(o: {
 
   function show(item: Item | undefined) {
     editing = false;
+    open = null;
     if (!item) return o.pane.replaceChildren();
     const { page, highlights } = item;
     const problem = el('div', { role: 'alert', class: 'problem' });
@@ -124,11 +133,13 @@ export function detailsPane(o: {
     // Another page was chosen while the form was being made.
     if (!editing) return;
     const problem = el('div', { role: 'alert', class: 'problem' });
+    const question = el('div', { class: 'confirm' });
+    open = { form, question };
     o.pane.replaceChildren(
-      el('h2', {}, 'Edit details'), form.node, problem,
+      el('h2', {}, 'Edit details'), form.node, problem, question,
       el('div', { class: 'row' },
         button('Save changes', () => void act(problem, 'saving your changes', async () => {
-          const key = await o.library.editPage(page.key, await form.changes());
+          const key = await o.library.editPage(page.key, form.changes());
           return { keys: [page.key, key], show: key };
         }), 'primary'),
         button('Cancel', () => {
@@ -142,5 +153,25 @@ export function detailsPane(o: {
     form.node.querySelector('input')?.focus();
   }
 
-  return { show, isEditing: () => editing };
+  /**
+   * Whether the pane can show something else now. If that would lose what was typed in the edit form, it asks, and
+   * calls `leave` once the user agrees. While the form is being saved it stays, as the save may yet be refused.
+   */
+  function canLeave(leave: () => void): boolean {
+    if (!open || Object.keys(open.form.changes()).length === 0) return true;
+    const { form, question } = open;
+    if (saving) {
+      question.replaceChildren(el('span', { role: 'alert' }, 'Your changes are still being saved.'));
+      return false;
+    }
+    const keep = button('Keep editing', () => {
+      question.replaceChildren();
+      form.node.querySelector('input')?.focus();
+    });
+    question.replaceChildren(el('span', { role: 'alert' }, 'Discard your changes to this page?'), button('Discard changes', leave, 'danger'), keep);
+    keep.focus();
+    return false;
+  }
+
+  return { show, canLeave, isEditing: () => editing };
 }

@@ -14,6 +14,7 @@ import {
   type CollectionRecord,
   type EnteredFields,
   type LibraryData,
+  type NewCollections,
   type PageFields,
   type PageRecord,
   type Settings,
@@ -284,37 +285,40 @@ export class Library {
   // ---- changing
 
   /** Saves a new page. Throws AlreadySavedError rather than touch an existing one. */
-  async savePage(fields: EnteredFields): Promise<string> {
+  async savePage({ newCollections = [], ...fields }: EnteredFields & NewCollections): Promise<string> {
     const key = normalizeUrl(fields.url.trim());
     if (key === null) throw new CannotSaveError();
     const now = this.now();
-    const record = pageFields({
-      ...BLANK_PAGE, ...fields, savedAt: now, inbox: 1, collectionDates: Object.fromEntries(fields.collections.map((id) => [id, now])),
-    });
     await this.change(async (stamp) => {
       const old = await this.pages.get(key);
       if (old && old.deleted === null) throw new AlreadySavedError(key);
+      const collections = await this.collectionIds(fields.collections, newCollections, stamp);
+      const record = pageFields({
+        ...BLANK_PAGE, ...fields, collections, savedAt: now, inbox: 1, collectionDates: Object.fromEntries(collections.map((id) => [id, now])),
+      });
       await this.putPages([{ key, ...record, stamps: stampAll(record, stamp), deleted: null }], [old]);
     });
     return key;
   }
 
   /** Changes some fields. Returns the page's key, which changes if its address does. */
-  async editPage(key: string, wantedChanges: Partial<PageFields>): Promise<string> {
+  async editPage(key: string, { newCollections = [], ...wantedChanges }: Partial<PageFields> & NewCollections): Promise<string> {
     const old = await this.getPage(key);
     if (!old) throw new UserError('That page is no longer in your library.');
-    const added = (wantedChanges.collections ?? []).filter((id) => !old.collections.includes(id));
-    const changes = added.length
-      ? { ...wantedChanges, collectionDates: { ...old.collectionDates, ...Object.fromEntries(added.map((id) => [id, this.now()])) } }
-      : wantedChanges;
-    const wanted = pageFields({ ...old, ...changes });
+    const wanted = pageFields({ ...old, ...wantedChanges });
     const newKey = wanted.url === old.url ? key : normalizeUrl(wanted.url);
     if (newKey === null) throw new CannotSaveError();
-    if (!Object.keys(wanted).some((f) => !same(wanted[f as keyof PageFields], old[f as keyof PageFields]))) return key;
+    if (!newCollections.length && !Object.keys(wanted).some((f) => !same(wanted[f as keyof PageFields], old[f as keyof PageFields]))) return key;
 
     await this.change(async (stamp) => {
       const current = await this.pages.get(key);
       if (!current || current.deleted !== null) throw new UserError('That page is no longer in your library.');
+      const changes = { ...wantedChanges };
+      if (changes.collections || newCollections.length) {
+        changes.collections = await this.collectionIds(changes.collections ?? current.collections, newCollections, stamp);
+      }
+      const added = (changes.collections ?? []).filter((id) => !current.collections.includes(id));
+      if (added.length) changes.collectionDates = { ...current.collectionDates, ...Object.fromEntries(added.map((id) => [id, this.now()])) };
       const next = this.edited(current, changes, stamp);
       if (newKey === key) {
         await this.putPages([next], [current]);
@@ -358,14 +362,8 @@ export class Library {
     const name = this.collectionName(rawName);
     const known = await this.collectionNamed(name);
     if (known) return known.id;
-    return this.change(async (stamp) => {
-      // Another window may have created it since the check above.
-      const existing = await this.collectionNamed(name);
-      if (existing) return existing.id;
-      const id = crypto.randomUUID();
-      await this.collections.put({ id, name, parent: null, stamps: { name: stamp, parent: stamp }, deleted: null });
-      return id;
-    });
+    // Another window may have created it since the check above, so this looks again.
+    return this.change((stamp) => this.collectionId(name, stamp));
   }
 
   async renameCollection(id: string, rawName: string): Promise<void> {
@@ -580,6 +578,24 @@ export class Library {
     const name = cleanName(raw);
     if (!name) throw new UserError('Give the collection a name.');
     return name;
+  }
+
+  /** The collection with this name, created if there is none. Call it inside change(). */
+  private async collectionId(rawName: string, stamp: Stamp): Promise<string> {
+    const name = this.collectionName(rawName);
+    const existing = await this.collectionNamed(name);
+    if (existing) return existing.id;
+    const id = crypto.randomUUID();
+    await this.collections.put({ id, name, parent: null, stamps: { name: stamp, parent: stamp }, deleted: null });
+    return id;
+  }
+
+  /** Those of `known` that still exist, as one may have been deleted since they were read, and then those named. */
+  private async collectionIds(known: readonly string[], names: readonly string[], stamp: Stamp): Promise<string[]> {
+    const live = new Set((await this.listCollections()).map((c) => c.id));
+    const ids = known.filter((id) => live.has(id));
+    for (const name of names) ids.push(await this.collectionId(name, stamp));
+    return ids;
   }
 
   private async collectionNamed(name: string): Promise<CollectionRecord | undefined> {

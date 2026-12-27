@@ -49,11 +49,19 @@ test('offers no save for browser pages, and refuses an address that is taken or 
   await expect(popup.getByText('That address is already in your library.')).toBeVisible();
   await expect(address).toHaveAttribute('aria-invalid', 'true');
   await expect(popup.getByRole('button', { name: 'Open the saved page' })).toBeVisible();
+  await popup.getByRole('combobox', { name: 'Collections' }).fill('Never made');
   await address.fill('ftp://example.com');
   await popup.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(popup.getByText("That address can't be saved.", { exact: false })).toBeVisible();
   const library = await open(context, 'library.html');
   await expect(library.getByText('1 item', { exact: true })).toBeVisible();
+  await expect(library.getByRole('button', { name: 'Never made' })).toHaveCount(0);
+
+  // The same form still works once the address is right.
+  await address.fill('https://example.com/second');
+  await popup.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(popup.getByRole('status')).toContainText('Saved.');
+  await expect(library.getByRole('button', { name: 'Never made' })).toBeVisible();
 });
 
 test('suggests tags by use, quickly, with 5,000 of them, and by keyboard', async ({ context }) => {

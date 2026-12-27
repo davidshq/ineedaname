@@ -30,6 +30,23 @@ test('Back up now writes a complete file to the backup folder', async ({ context
   expect((await read(files[0] ?? '')).pages.map((p) => p.key)).toEqual(['example.com/a']);
 });
 
+test('says so when the worker stops during Back up now, and can try again', async ({ context }) => {
+  await savePage(context, 'https://example.com/a');
+  const library = await open(context, 'library.html');
+  await expect(library.getByText('No backup yet.')).toBeVisible();
+  const release = await holdReads(context, 'annotations');
+  await library.getByRole('button', { name: 'Back up now' }).click();
+  await expect(library.getByText('Backing up...')).toBeVisible();
+  const cdp = await context.newCDPSession(library);
+  await cdp.send('ServiceWorker.enable');
+  await cdp.send('ServiceWorker.stopAllWorkers');
+  await release();
+  await expect(library.getByRole('alert').filter({ hasText: "The last backup didn't work" })).toBeVisible();
+  await library.getByRole('button', { name: 'Try a backup now' }).click();
+  await expect(library.getByText(/^Last backup: /)).toBeVisible();
+  await expect(library.getByText("The last backup didn't work")).toBeHidden();
+});
+
 test('a full-size library restores into an empty profile unchanged', async ({ context, profile }) => {
   test.setTimeout(180_000);
   const data = makeFullLibrary();

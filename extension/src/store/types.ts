@@ -29,6 +29,11 @@ export interface PageFields {
 /** What the user fills in when saving or editing a page. */
 export type EnteredFields = Pick<PageFields, 'url' | 'title' | 'description' | 'tags' | 'collections' | 'private'>;
 
+/** Names of further collections for a page. Those that do not exist are created together with the change to the page, or not at all. */
+export interface NewCollections {
+  newCollections?: readonly string[];
+}
+
 export interface PageRecord extends PageFields {
   /** Normalized address (src/url/normalize.ts). */
   key: string;

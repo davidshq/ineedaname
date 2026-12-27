@@ -17,6 +17,10 @@ The system SHALL let the user save the current page from the toolbar popup with 
 - **WHEN** the user opens the popup on a browser page
 - **THEN** the popup says the page cannot be saved and offers no save action
 
+#### Scenario: Refused save with a new collection
+- **WHEN** the user names a new collection and the save is refused
+- **THEN** that collection is not created
+
 ### Requirement: Edited address
 The system SHALL save under the address in the URL field. If that address is already saved, the system MUST NOT create a second item or overwrite the first without telling the user.
 
@@ -34,6 +38,10 @@ The system SHALL show the saved details, instead of a new form, when the current
 #### Scenario: Changed elsewhere meanwhile
 - **WHEN** other details of the page change while its edit form is open, and the user then saves the form
 - **THEN** only the details that the user changed in the form are saved, and the other changes are kept
+
+#### Scenario: Collection renamed or deleted meanwhile
+- **WHEN** a collection of the page is renamed or deleted while the edit form is open, and the user then saves other collections in the form
+- **THEN** the page is in the renamed collection under its new name, and a deleted collection does not come back
 
 #### Scenario: Delete
 - **WHEN** the user deletes the page and confirms

@@ -383,3 +383,83 @@ test('cancelling an edit shows the page as it is now', async ({ context }) => {
   await expect(details.getByRole('button')).toHaveCount(0);
   await expect(search(page)).toBeFocused();
 });
+
+test('choosing another item asks before it discards an edit', async ({ context }) => {
+  await restore(context, makeLibrary(3));
+  const page = await open(context, 'library.html');
+  const details = page.getByRole('complementary');
+  const list = page.getByRole('listbox', { name: 'Saved items' });
+  await items(page).nth(0).click();
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await details.getByLabel('Description').fill('Half typed');
+
+  await items(page).nth(1).click();
+  await expect(details.getByRole('alert').filter({ hasText: 'Discard your changes' })).toBeVisible();
+  await expect(items(page).nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(details.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(details.getByText('Discard your changes')).toHaveCount(0);
+  await expect(details.getByLabel('Title')).toBeFocused();
+  await expect(details.getByLabel('Description')).toHaveValue('Half typed');
+
+  // The arrow keys choose an item too.
+  await list.press('ArrowDown');
+  await details.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(details.getByLabel('Description')).toHaveCount(0);
+  await expect(items(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(list).toBeFocused();
+
+  // An untouched form closes without a question.
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await expect(details.getByLabel('Title')).toBeFocused();
+  await items(page).nth(0).click();
+  await expect(details.getByLabel('Title')).toHaveCount(0);
+  await expect(items(page).nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(details.getByText('Half typed')).toHaveCount(0);
+});
+
+test('an edit form stays open until its save is done, and offers no discard meanwhile', async ({ context }) => {
+  await restore(context, makeLibrary(3));
+  const page = await open(context, 'library.html');
+  const details = page.getByRole('complementary');
+  await items(page).nth(0).click();
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await details.getByLabel('Title').fill('Renamed');
+  await items(page).nth(1).click();
+  await expect(details.getByRole('button', { name: 'Discard changes' })).toBeVisible();
+
+  const release = await holdReads(context, 'collections');
+  await page.bringToFront();
+  await details.getByRole('button', { name: 'Save changes' }).click();
+  await expect(details.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+  await items(page).nth(1).click();
+  await expect(details.getByText('Your changes are still being saved.')).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+  await expect(items(page).nth(0)).toHaveAttribute('aria-selected', 'true');
+  await release();
+  await expect(details.getByRole('heading', { name: 'Renamed' })).toBeVisible();
+  await items(page).nth(1).click();
+  await expect(details.getByRole('heading', { name: 'Renamed' })).toHaveCount(0);
+});
+
+test('a collection renamed while an edit form is open stays the same collection', async ({ context }) => {
+  await savePage(context, 'https://example.com/a', (popup) => popup.getByRole('combobox', { name: 'Collections' }).fill('Old name'));
+  const page = await open(context, 'library.html');
+  const details = page.getByRole('complementary');
+  await items(page).first().click();
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await expect(details.getByLabel('Title')).toBeFocused();
+
+  const other = await open(context, 'library.html');
+  await other.getByRole('button', { name: 'Old name' }).click();
+  await other.getByRole('button', { name: 'Rename' }).click();
+  await other.getByLabel('Collection name', { exact: true }).fill('Better name');
+  await other.getByRole('button', { name: 'Rename' }).click();
+  await expect(page.getByRole('button', { name: 'Better name' })).toBeVisible();
+
+  await page.bringToFront();
+  await details.getByRole('combobox', { name: 'Collections' }).fill('Extra');
+  await details.getByRole('button', { name: 'Save changes' }).click();
+  await expect(details.getByText('In Better name, Extra')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Old name' })).toHaveCount(0);
+});

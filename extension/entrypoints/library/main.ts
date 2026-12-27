@@ -71,7 +71,17 @@ const list = virtualList<Item>({
       el('div', { class: 'cut soft' }, meta),
       matchesInHighlights(item, filters.query) ? highlightLine(page.key) : el('div', { class: 'cut' }, page.tags.join(', ')));
   },
-  onChoose: (item) => { chosen = item.page.key; details.show(item); },
+  onChoose: ({ page: { key } }) => {
+    const show = () => { chosen = key; details.show(index.get(key)); };
+    const free = details.canLeave(() => {
+      show();
+      list.mark(key);
+      // The button that agreed to it is gone.
+      focusList();
+    });
+    if (free) show();
+    else list.mark(chosen); // The page being edited stays the chosen one.
+  },
 });
 
 const details = detailsPane({
