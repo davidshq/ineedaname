@@ -4,7 +4,7 @@ import { makeLibrary } from '../../tests/support/generate';
 import { AlreadySavedError, CannotSaveError, Library, LibraryChangedError, type ImportChanges } from './library';
 import Dexie from 'dexie';
 import { compareStamps, formatStamp } from './hlc';
-import { DEFAULT_SETTINGS, type PageRecord, type Snapshot } from './types';
+import { DEFAULT_SETTINGS, type PageRecord, type Settings, type Snapshot } from './types';
 import { blankPageDetails } from './upgrade';
 
 const FIELDS = { url: 'https://example.com/a', title: 'A', description: '', tags: ['one'], collections: [], private: true };
@@ -520,6 +520,14 @@ describe('search text', () => {
     const upgraded = new Library(name);
     expect((await upgraded.loadList()).searchText).toHaveLength(13);
     await expectRightSearchText(upgraded);
+  });
+});
+
+describe('settings', () => {
+  it('have the default for one that an earlier version did not store', async () => {
+    const stored = { privateByDefault: false } as Settings;
+    await library.replaceAll({ pages: [], annotations: [], collections: [], settings: stored }, 0);
+    expect(await library.settings()).toEqual({ ...DEFAULT_SETTINGS, privateByDefault: false });
   });
 });
 

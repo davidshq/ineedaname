@@ -51,6 +51,11 @@ export function iconPixels(saved: boolean, size: number): Uint8ClampedArray<Arra
 
 export const ICON_SIZES = [16, 32, 48] as const;
 
+/** Drawn once for as long as the worker runs, as every open tab needs one of the two after each change. */
+const drawn = new Map<boolean, Record<number, ImageData>>();
+
 export function iconImages(saved: boolean): Record<number, ImageData> {
-  return Object.fromEntries(ICON_SIZES.map((size) => [size, new ImageData(iconPixels(saved, size), size, size)]));
+  const images = drawn.get(saved) ?? Object.fromEntries(ICON_SIZES.map((size) => [size, new ImageData(iconPixels(saved, size), size, size)]));
+  drawn.set(saved, images);
+  return images;
 }

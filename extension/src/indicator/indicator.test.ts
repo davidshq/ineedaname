@@ -1,13 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageRecord } from '../store/types';
-import { iconPixels } from './icon';
+import { iconImages, iconPixels } from './icon';
 import { refreshTab } from './refresh';
 
 describe('the icon', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it.each([16, 32, 48])('differs in shape, not only color, at %i px', (size) => {
     const middle = (size * Math.floor(size * 0.35) + Math.floor(size / 2)) * 4 + 3;
     expect(iconPixels(false, size)[middle]).toBe(0);
     expect(iconPixels(true, size)[middle]).toBe(255);
+  });
+
+  it('is drawn once for each state, and not mixed up', () => {
+    const draw = vi.fn();
+    vi.stubGlobal('ImageData', class { constructor(readonly data: Uint8ClampedArray, readonly width: number) { draw(); } });
+    for (const saved of [true, false, true, false]) {
+      expect(iconImages(saved)[16]?.data).toEqual(iconPixels(saved, 16));
+    }
+    expect(draw).toHaveBeenCalledTimes(6);
   });
 });
 

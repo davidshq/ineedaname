@@ -1,0 +1,4 @@
+#!/bin/sh
+# Type check, lint and unit tests before each push. Turned on with: git config core.hooksPath .githooks
+# The browser tests take minutes, so they are run by hand.
+cd "$(git rev-parse --show-toplevel)/extension" && npm test

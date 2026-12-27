@@ -210,8 +210,9 @@ export class Library {
     return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }
 
-  settings(): Promise<Settings> {
-    return this.readMeta('settings', DEFAULT_SETTINGS);
+  async settings(): Promise<Settings> {
+    // Settings stored by an earlier version lack the newer ones.
+    return { ...DEFAULT_SETTINGS, ...(await this.readMeta<Partial<Settings>>('settings', {})) };
   }
 
   async backupStatus(): Promise<BackupStatus> {

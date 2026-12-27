@@ -129,6 +129,9 @@ refuses newer backups.
 it picks up the new build the next time it starts or reloads. Back up first, or build in a copy of this folder.
 `npm run e2e` builds into `.output/chrome-mv3-e2e` instead, so it never touches that build.
 
+To run `npm test` before every push, turn on the hook once in each clone, from the root of the repo:
+`git config core.hooksPath .githooks`. It checks the files as they are now, committed or not.
+
 The browser tests with a full-size library run last, one at a time, and only if the others pass. Close other heavy
 programs first, as one of them measures speed. To run only the others, which take under a minute, use
 `npm run e2e -- --project=quick`. A new test with a full-size library needs `full-size` in its name.
