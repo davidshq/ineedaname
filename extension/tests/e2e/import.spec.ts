@@ -117,6 +117,26 @@ test('brings Diigo highlights to a saved page, and puts it in the inbox if it is
   for (const words of ['2 highlights', 'Fish & chips', 'With salt', 'Peas']) await expect(details.getByText(words, { exact: true })).toBeVisible();
 });
 
+test('lists undated highlights in the order of the file, and dated ones by date', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  // The database gives them by id, which is neither order.
+  const highlight = (id: string, quote: string, place: number, created: string | null = null) => ({ id, quote, note: '', created, edited: null, original: { place } });
+  const pages = [
+    { url: 'https://example.com/u', title: 'Undated', annotations: [highlight('c', 'First', 1), highlight('a', 'Second', 2), highlight('d', 'Third', 3), highlight('b', 'Fourth', 4)] },
+    { url: 'https://example.com/w', title: 'With dates', annotations: [highlight('e', 'Newer', 1, '2021-01-01T00:00:00.000Z'), highlight('f', 'Older', 2, '2020-01-01T00:00:00.000Z')] },
+  ];
+  await choose(page, 'diigo-import.json', JSON.stringify({ format: 'ineedaname-import', version: 1, source: 'diigo', collections: [], pages }));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 2 pages and 6 highlights and notes')).toBeVisible();
+
+  const library = await open(context, 'library.html');
+  const quotes = library.getByRole('complementary').getByRole('blockquote');
+  await library.getByRole('option', { name: /Undated/ }).click();
+  await expect(quotes).toHaveText(['First', 'Second', 'Third', 'Fourth']);
+  await library.getByRole('option', { name: /With dates/ }).click();
+  await expect(quotes).toHaveText(['Older', 'Newer']);
+});
+
 test('works the preview out again if the library changed meanwhile', async ({ context }) => {
   const page = await open(context, 'options.html');
   const first = makeLibrary(1).pages[0]?.url ?? '';

@@ -7,6 +7,10 @@ import { pageForm } from '../ui/page-form';
 import { webAddress } from '../url/address';
 import type { Item } from './search';
 
+/** By date, with undated ones first, and then by place in the imported file. */
+const inOrder = (a: AnnotationRecord, b: AnnotationRecord) =>
+  (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.original?.place ?? 0) - (b.original?.place ?? 0);
+
 /** The pane that shows, edits and deletes the chosen item. */
 export function detailsPane(o: {
   pane: HTMLElement;
@@ -49,7 +53,7 @@ export function detailsPane(o: {
     if (!heading) return [];
     return [
       el('h3', {}, heading),
-      el('ul', { class: 'quotes' }, ...[...annotations].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)).map((a) =>
+      el('ul', { class: 'quotes' }, ...[...annotations].sort(inOrder).map((a) =>
         el('li', {},
           a.quote ? el('blockquote', { 'data-color': a.color ?? 'default' }, a.quote) : '',
           a.note ? el('div', { class: 'note' }, a.note) : '',

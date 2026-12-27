@@ -27,7 +27,8 @@ again keeps the library.
 Open the library, then **Settings, import and restore**, and choose a file under Import:
 
 - the `.html` file from Diigo's Chrome-format export (unzip it first) or from a browser's bookmark manager;
-- `library.json`, extracted from Memex 1, in version 1 or 2 of its layout.
+- `library.json`, extracted from Memex 1, in version 1 or 2 of its layout;
+- `diigo-import.json`, which holds your Diigo highlights. See [Diigo highlights](#diigo-highlights) for how to make it.
 
 A preview shows what will be added before anything changes. Importing the same file twice adds nothing. When a
 page is already in the library, its title, address and description are kept, and tags and collections are
@@ -41,7 +42,49 @@ such as saved page text, and it is not imported.
 Importing a fuller file later adds the missing details to pages you already have. It also puts back tags and
 collections that you have removed since, if the file has them.
 
+Every import leaves out pages that you deleted, and entries with the old address of a page whose address you changed.
+Their highlights are left out too, even new ones. The preview and the summary list these entries. To bring a deleted
+page back, save it again yourself, then import the file again to add its details and highlights.
+
 Some saved addresses contain what look like access tokens. They stay in this browser and in backup files.
+
+### Diigo highlights
+
+Diigo's bookmark export has no highlights. Two scripts get them from Diigo's API and turn them into a file to import.
+They need `curl`, a Diigo API key, and a CSV export from Diigo, because the API leaves out files stored on Diigo, such
+as PDFs.
+
+1. Create a file named `.env` in the root of the repo, one level above this folder, with your sign-in details:
+
+   ```bash
+   DIIGO_USER='...'
+   DIIGO_PASSWORD='...'
+   DIIGO_API_KEY='...'
+   ```
+
+2. Put the CSV export in `imports/`, also in the root of the repo. Keep its name, which has `_csv_` in it, and have
+   only one there.
+3. In this folder, run `npm run diigo-download -- 15`. The number is the most requests to make this time. Each one
+   gets up to 100 bookmarks, and there are 7 seconds between them, so 10,000 bookmarks take about 12 minutes. Run it
+   again, with a higher number if you like, until it says "Everything is downloaded." It continues where it stopped.
+4. Run `npm run diigo-convert`. It writes `imports/diigo-import.json` and shows how many highlights it has.
+5. Import the `.html` bookmark file first, if you haven't yet: `diigo-import.json` has only the pages with highlights
+   and those marked as read later. Then import `diigo-import.json`.
+
+Git ignores `.env` and `imports/`. The scripts send your sign-in details to Diigo only, and never print them. What
+they download is private, so don't share it.
+
+Highlights are added to the pages you already have, with their comments as notes. They show as plain text, with the
+original markup kept. The API gives no colors or positions, and highlights from the CSV also have no dates. Those are
+listed in their original order.
+
+Pages marked as read later in Diigo go to your inbox, and the preview says how many. All other imported pages skip
+it. If you import the file again, marked pages that you have read since go back to the inbox.
+
+To add newer highlights later, move `imports/diigo-api` somewhere else, because the script does not download again
+what is already there. Then repeat steps 2 to 4 and import the new file. New pages, new highlights, and comments on
+highlights that had no note are added. As with any import, tags you removed come back, and pages that are private in
+Diigo become private again. No highlights are removed, and no notes are replaced.
 
 ## Collections
 
@@ -55,6 +98,8 @@ Backups go to `ineedaname-backups` inside Chrome's download folder: once a day i
 whenever you choose **Back up now**. The 14 newest automatic ones are kept, and others are never deleted. Copy
 or sync that folder to keep backups somewhere other than this computer.
 
+- Backups grow with the library. With 60,000 pages and 250,000 highlights, each is about 60 MB, so the 14 automatic
+  ones take about 850 MB.
 - Backups are not encrypted, and they include private pages and notes.
 - If Chrome's "Ask where to save each file before downloading" is on, backups may wait for an answer. A failed
   or misplaced backup shows a warning in the library. A misplaced file is left where it is, and the next automatic
@@ -78,6 +123,7 @@ refuses newer backups.
 | `npm test` | Type check, lint and unit tests |
 | `npm run e2e` | Builds, then runs the browser tests in throwaway profiles |
 | `npm run dev` | Runs in a separate browser and reloads on change |
+| `npm run diigo-download`, `npm run diigo-convert` | See [Diigo highlights](#diigo-highlights) |
 
 `npm run build` writes to `.output/chrome-mv3`. If your own browser loads the extension from there,
 it picks up the new build the next time it starts or reloads. Back up first, or build in a copy of this folder.
