@@ -5,17 +5,9 @@ import { openBackup } from '../../src/backup/format';
 import { blankPageDetails } from '../../src/store/upgrade';
 import { batches } from '../../src/store/library';
 import { makeFullLibrary, makeLibrary } from '../support/generate';
-import { BUILD, backupFiles, expect, launch, newProfile, open, test as base, url, type Profile } from './fixtures';
+import { BUILD, backupFiles, expect, launch, open, test, url, type Profile } from './fixtures';
 
-// A profile only: each test starts the browser itself, first without the real extension.
-const test = base.extend<{ old: Profile }>({
-  // eslint-disable-next-line no-empty-pattern
-  old: async ({}, use) => {
-    const profile = newProfile();
-    await use(profile);
-    fs.rmSync(profile.dir, { recursive: true, force: true });
-  },
-});
+// These tests ask for a profile only, and start the browser themselves, first without the real extension.
 
 /** An extension with the same ID and no code of its own, for reaching the database without opening it as the real one does. */
 function emptyExtension(profile: Profile): string {
@@ -61,7 +53,7 @@ async function writeVersion1(profile: Profile, pages: number, broken: boolean) {
   await context.close();
 }
 
-test('a full-size library from version 1 is upgraded completely', async ({ old: profile }) => {
+test('a full-size library from version 1 is upgraded completely', async ({ profile }) => {
   test.setTimeout(120_000);
   await writeVersion1(profile, 60_000, false);
   const context = await launch(profile);
@@ -76,7 +68,7 @@ test('a full-size library from version 1 is upgraded completely', async ({ old: 
   expect(pages.every((p, i) => p.title === `Page ${i}` && p.authors.length === 0 && p.stamps.authors === p.stamps.title)).toBe(true);
 });
 
-test('an upgrade that cannot finish leaves the old library as it was', async ({ old: profile }) => {
+test('an upgrade that cannot finish leaves the old library as it was', async ({ profile }) => {
   test.setTimeout(120_000);
   await writeVersion1(profile, 60_000, true);
   const context = await launch(profile);
@@ -109,7 +101,7 @@ async function inDatabase<T>(profile: Profile, work: (page: Page) => Promise<T>)
   return result;
 }
 
-test('a full-size library from version 2 gains its search text completely, or stays as it was', async ({ old: profile }) => {
+test('a full-size library from version 2 gains its search text completely, or stays as it was', async ({ profile }) => {
   test.setTimeout(120_000);
   const { pages, annotations } = makeFullLibrary();
   // Sorts last, so that the upgrade fails after writing the search text of all the others.

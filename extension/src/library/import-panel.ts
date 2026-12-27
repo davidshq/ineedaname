@@ -91,6 +91,7 @@ export function importPanel(library: Library, onDone: () => void) {
   async function run(source: ImportFile, plan: ImportPlan) {
     panel.querySelectorAll('button').forEach((b) => (b.disabled = true));
     file.disabled = true;
+    problem.textContent = '';
     status.textContent = 'Importing...';
     try {
       await library.applyImport(plan);

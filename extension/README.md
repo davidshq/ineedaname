@@ -131,4 +131,5 @@ it picks up the new build the next time it starts or reloads. Back up first, or 
 
 Browser tests need Playwright's Chromium: `npx --no-install playwright install chromium`.
 
-`src/url/normalize.ts` and `src/store/hlc.ts` are copies from the Seen extension. Change them there first.
+`src/url/normalize.ts` and `src/store/hlc.ts` began as copies from the Seen extension. They are separate now, so change them here
+without changing Seen.

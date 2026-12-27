@@ -86,6 +86,11 @@ function stampAll<K extends string>(fields: Record<K, unknown>, stamp: Stamp): R
   return Object.fromEntries(Object.keys(fields).map((k) => [k, stamp])) as Record<K, Stamp>;
 }
 
+/** A record with some fields changed, and those fields stamped. */
+function stamped<T extends { stamps: Record<string, Stamp> }>(old: T, changes: Partial<Pick<T, keyof T & keyof T['stamps']>>, stamp: Stamp): T {
+  return { ...old, ...changes, stamps: { ...old.stamps, ...stampAll(changes, stamp) } };
+}
+
 /** Whether two field values are equal, including lists and the dates by collection. */
 export function same(a: unknown, b: unknown): boolean {
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a === b;
@@ -320,9 +325,7 @@ export class Library {
       const moved = { ...next, key: newKey, stamps: stampAll(pageFields(next), stamp) };
       await this.putPages([this.tombstone(key, stamp), moved], [current, target]);
       const attached = await this.annotations.where('pageKey').equals(key).toArray();
-      await this.putAnnotations(
-        attached.map((a) => ({ ...a, pageKey: newKey, stamps: { ...a.stamps, pageKey: stamp } })),
-      );
+      await this.putAnnotations(attached.map((a) => stamped(a, { pageKey: newKey }, stamp)));
     });
     return newKey;
   }
@@ -372,7 +375,7 @@ export class Library {
       if (clash && clash.id !== id) throw new UserError(`You already have a collection called "${clash.name}".`);
       const old = await this.collections.get(id);
       if (!old || old.deleted !== null) throw new UserError('That collection no longer exists.');
-      await this.collections.put({ ...old, name, stamps: { ...old.stamps, name: stamp } });
+      await this.collections.put(stamped(old, { name }, stamp));
     });
   }
 
@@ -385,7 +388,7 @@ export class Library {
       if (parent !== null && isInside(new Map(all.map((c) => [c.id, c.parent])), parent, id)) {
         throw new UserError("A collection can't go inside itself or a collection it contains.");
       }
-      await this.collections.put({ ...old, parent, stamps: { ...old.stamps, parent: stamp } });
+      await this.collections.put(stamped(old, { parent }, stamp));
     });
   }
 
@@ -400,13 +403,11 @@ export class Library {
         members,
       );
       const highlights = await this.annotations.filter((a) => a.collections.includes(id)).toArray();
-      await this.putAnnotations(
-        highlights.map((a) => ({ ...a, collections: a.collections.filter((c) => c !== id), stamps: { ...a.stamps, collections: stamp } })),
-      );
+      await this.putAnnotations(highlights.map((a) => stamped(a, { collections: a.collections.filter((c) => c !== id) }, stamp)));
       const inside = await this.collections.filter((c) => c.parent === id && c.id !== id).toArray();
       await this.collections.bulkPut(
         // A stored loop could make the new parent the collection itself.
-        inside.map((c) => ({ ...c, parent: old.parent === c.id ? null : old.parent, stamps: { ...c.stamps, parent: stamp } })),
+        inside.map((c) => stamped(c, { parent: old.parent === c.id ? null : old.parent }, stamp)),
       );
       await this.collections.put({ ...old, name: '', parent: null, deleted: stamp });
     });
@@ -427,7 +428,7 @@ export class Library {
       for (const { id, parent } of plan.changedCollections) {
         const old = await this.collections.get(id);
         if (!old || old.deleted !== null) throw new LibraryChangedError();
-        await this.collections.put({ ...old, parent, stamps: { ...old.stamps, parent: stamp } });
+        await this.collections.put(stamped(old, { parent }, stamp));
       }
       for (const batch of batches(plan.newPages)) {
         const old = await this.pages.bulkGet(batch.map((p) => p.key));
@@ -456,9 +457,7 @@ export class Library {
         await this.putAnnotations(batch.map(({ changes }, i) => {
           const current = old[i];
           if (!current || current.deleted !== null) throw new LibraryChangedError();
-          const stamps = { ...current.stamps };
-          for (const f of Object.keys(changes) as (keyof AnnotationGains)[]) stamps[f] = stamp;
-          return { ...current, ...changes, stamps };
+          return stamped<AnnotationRecord>(current, changes, stamp);
         }));
       }
     });

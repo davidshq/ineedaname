@@ -1,4 +1,4 @@
-import { UserError, explain } from '../../src/errors';
+import { explain } from '../../src/errors';
 import { announceChange } from '../../src/messages';
 import { AlreadySavedError, CannotSaveError, Library } from '../../src/store/library';
 import type { EnteredFields, PageRecord } from '../../src/store/types';
@@ -124,6 +124,5 @@ async function showStart(): Promise<void> {
 }
 
 showStart().catch((error: unknown) => {
-  const message = error instanceof UserError ? error.message : explain(error, 'opening the popup');
-  main.replaceChildren(el('p', { role: 'alert', class: 'problem' }, message));
+  main.replaceChildren(el('p', { role: 'alert', class: 'problem' }, explain(error, 'opening the popup')));
 });

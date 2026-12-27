@@ -148,6 +148,24 @@ test('works the preview out again if the library changed meanwhile', async ({ co
   await expect(page.getByText('Nothing has been imported yet', { exact: false })).toBeVisible();
 });
 
+test('an import that works after a failed one no longer shows the error', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function () {
+      IDBObjectStore.prototype.put = put;
+      throw new DOMException('No space', 'QuotaExceededError');
+    };
+  });
+  await choose(page, 'b.html', bookmarks(3));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const problem = page.getByText('Your library is as it was before.', { exact: false });
+  await expect(problem).toBeVisible();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 3 pages')).toBeVisible();
+  await expect(problem).toBeHidden();
+});
+
 test('closing the page partway through leaves the library as it was', async ({ context }) => {
   await savePage(context, 'https://example.com/mine');
   const page = await open(context, 'options.html');

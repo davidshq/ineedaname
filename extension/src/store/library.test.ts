@@ -266,6 +266,42 @@ describe('reading in batches', () => {
   });
 });
 
+describe('stamps', () => {
+  /** Fields whose stamp differs between two versions of a record. */
+  const restamped = (before: { stamps: object } | undefined, after: { stamps: object } | undefined) => {
+    const old = new Map(Object.entries(before?.stamps ?? {}));
+    return Object.entries(after?.stamps ?? {}).filter(([f, stamp]) => old.get(f) !== stamp).map(([f]) => f);
+  };
+
+  it('change only for the field that changed, on collections and highlights', async () => {
+    const outer = await library.createCollection('Outer');
+    const id = await library.createCollection('A');
+    const data = makeLibrary(1, 1);
+    data.annotations.forEach((a) => { a.collections = [outer]; });
+    data.collections = await library.listCollections();
+    await library.replaceAll(data, await library.changeCounter());
+    const collection = async () => (await library.snapshot()).collections.find((c) => c.id === id);
+    const highlight = async () => (await library.snapshot()).annotations[0];
+
+    const made = await collection();
+    await library.renameCollection(id, 'B');
+    const renamed = await collection();
+    expect(restamped(made, renamed)).toEqual(['name']);
+    await library.moveCollection(id, outer);
+    const inside = await collection();
+    expect(restamped(renamed, inside)).toEqual(['parent']);
+
+    const placed = await highlight();
+    await library.editPage(placed?.pageKey ?? '', { url: 'https://example.com/moved' });
+    const moved = await highlight();
+    expect(restamped(placed, moved)).toEqual(['pageKey']);
+
+    await library.deleteCollection(outer);
+    expect(restamped(inside, await collection())).toEqual(['parent']);
+    expect(restamped(moved, await highlight())).toEqual(['collections']);
+  });
+});
+
 describe('imports and restores', () => {
   const plan = (basedOn: number, over: Partial<ImportChanges> = {}): ImportChanges => ({
     basedOn, newPages: [], changedPages: [], newAnnotations: [], changedAnnotations: [], newCollections: [], changedCollections: [], ...over,

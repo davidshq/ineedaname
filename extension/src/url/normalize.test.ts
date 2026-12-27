@@ -1,4 +1,4 @@
-// Copied from the Seen extension (know-everything, commit 1f445a4, extension/src/url/normalize.test.ts). Keep in step by hand.
+// Began as a copy from the Seen extension (know-everything, commit 1f445a4, extension/src/url/normalize.test.ts). The two are separate now: change this one freely.
 import { describe, expect, it } from 'vitest';
 import { KEY_VERSION, TRACKING_PARAMS, TRACKING_PREFIXES, isMarkable, normalizeUrl, storableUrl } from './normalize';
 

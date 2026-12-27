@@ -1,6 +1,6 @@
 /** Shape checks for records read from a file, which is outside data whatever its checksum says. */
 import { isStamp } from '../store/hlc';
-import type { AnnotationRecord, CollectionRecord, PageRecord, Settings } from '../store/types';
+import type { AnnotationFields, AnnotationRecord, CollectionRecord, PageFields, PageRecord, Settings } from '../store/types';
 
 type Row = Record<string, unknown>;
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -10,8 +10,14 @@ const isTime = (v: unknown): v is number | null => v === null || (typeof v === '
 const isDeletion = (v: unknown) => v === null || isStamp(v);
 const hasStamps = (v: unknown, fields: string[]) => isRow(v) && fields.every((f) => isStamp(v[f]));
 
-const PAGE = ['url', 'title', 'description', 'tags', 'collections', 'private', 'inbox', 'savedAt', 'collectionDates', 'authors', 'publication', 'publishedAt', 'accessedAt', 'previewUrl'];
-const ANNOTATION = ['pageKey', 'quote', 'note', 'color', 'createdAt', 'updatedAt', 'selector', 'source', 'original', 'collections'];
+// Objects, so that the type check fails when a field is missing here. A new one also needs a check of its value below.
+const PAGE = Object.keys({
+  url: true, title: true, description: true, tags: true, collections: true, private: true, inbox: true, savedAt: true,
+  collectionDates: true, authors: true, publication: true, publishedAt: true, accessedAt: true, previewUrl: true,
+} satisfies Record<keyof PageFields, true>);
+const ANNOTATION = Object.keys({
+  pageKey: true, quote: true, note: true, color: true, createdAt: true, updatedAt: true, selector: true, source: true, original: true, collections: true,
+} satisfies Record<keyof AnnotationFields, true>);
 
 /** Enough of a record's shape to add the fields that newer versions have. The full check comes after. */
 export function hasSomeStamps(v: unknown): v is { stamps: Record<string, string> } {

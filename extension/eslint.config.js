@@ -15,6 +15,6 @@ export default tseslint.config(
       ],
     },
   },
-  // Copied from Seen and kept identical to it.
+  // Began as copies from Seen, which allows these.
   { files: ['src/url/normalize*.ts', 'src/store/hlc*.ts'], rules: { '@typescript-eslint/no-non-null-assertion': 'off' } },
 );

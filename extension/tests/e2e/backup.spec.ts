@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { toBookmarksHtml } from '../../src/backup/bookmarks-html';
@@ -12,6 +13,11 @@ const byId = (data: Snapshot) => ({
   pages: [...data.pages].sort((a, b) => (a.key < b.key ? -1 : 1)),
   annotations: [...data.annotations].sort((a, b) => (a.id < b.id ? -1 : 1)),
 });
+/** From memory, which Playwright allows up to 50 MB. For larger ones there is restore(). */
+async function chooseBackup(options: Page, data: Snapshot) {
+  const buffer = Buffer.from(await (await writeBackup(data, Date.now())).arrayBuffer());
+  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+}
 
 test('Back up now writes a complete file to the backup folder', async ({ context, profile }) => {
   await savePage(context, 'https://example.com/a');
@@ -43,8 +49,7 @@ test('a full-size library restores into an empty profile unchanged', async ({ co
 test('restoring over a library backs it up first', async ({ context, profile }) => {
   await savePage(context, 'https://example.com/mine');
   const options = await open(context, 'options.html');
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
-  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(5));
   await options.getByRole('button', { name: 'Back up and replace my library' }).click();
   await expect(options.getByText(/^Restored 5 pages/)).toBeVisible();
   const [safety] = backupFiles(profile);
@@ -71,8 +76,7 @@ test('the bookmark export and the restore question are right without reading any
   await expect.poll(exported).toHaveLength(1);
   expect(fs.readFileSync(path.join(profile.downloads, exported()[0] ?? ''), 'utf8')).toBe(toBookmarksHtml(byId(data).pages.filter((p) => p !== gone)));
 
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
-  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(5));
   await expect(options.getByText('Restoring replaces your library, which holds 9 pages, 72 highlights and notes and 9 collections.', { exact: false })).toBeVisible();
   await release();
   await options.getByRole('button', { name: 'Back up and replace my library' }).click();
@@ -89,8 +93,7 @@ test('takes no second backup while the first is being checked, and another after
   await release();
   await expect(options.getByRole('alert').filter({ hasText: 'Your library was not changed.' })).toBeVisible();
   await expect(field).toBeEnabled();
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
-  await field.setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(5));
   await expect(options.getByText(/^It holds 5 pages/)).toBeVisible();
   await expect(field).toBeEnabled();
 });
@@ -99,8 +102,7 @@ test('takes no other backup until the restore has finished', async ({ context })
   await savePage(context, 'https://example.com/mine');
   const options = await open(context, 'options.html');
   const field = options.getByLabel('Backup file to restore');
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(20_000), Date.now())).arrayBuffer());
-  await field.setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(20_000));
   await options.getByRole('button', { name: 'Back up and replace my library' }).click();
   await expect(field).toBeDisabled();
   await expect(options.getByText(/^Restored 20,000 pages/)).toBeVisible({ timeout: 40_000 });
@@ -109,8 +111,7 @@ test('takes no other backup until the restore has finished', async ({ context })
 
 test('a page saved while the restore question is open is not lost', async ({ context }) => {
   const options = await open(context, 'options.html');
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
-  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(5));
   await expect(options.getByRole('button', { name: 'Restore', exact: true })).toBeVisible();
   await savePage(context, 'https://example.com/mine');
   await options.bringToFront();
@@ -124,8 +125,7 @@ test('a failed safety backup stops the restore, and the library page warns', asy
   await savePage(context, 'https://example.com/mine');
   fs.writeFileSync(`${profile.downloads}/ineedaname-backups`, 'a file where the folder should be');
   const options = await open(context, 'options.html');
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(5), Date.now())).arrayBuffer());
-  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(5));
   await options.getByRole('button', { name: 'Back up and replace my library' }).click();
   await expect(options.getByText(/^Nothing was restored/)).toBeVisible();
   const library = await open(context, 'library.html');
@@ -151,8 +151,7 @@ test('a restore that fails partway leaves a full-size library as it was', async 
     };
   });
   await options.goto(url('options.html'));
-  const buffer = Buffer.from(await (await writeBackup(makeLibrary(40_000, 0, 99), Date.now())).arrayBuffer());
-  await options.getByLabel('Backup file to restore').setInputFiles({ name: 'b.gz', mimeType: 'application/gzip', buffer });
+  await chooseBackup(options, makeLibrary(40_000, 0, 99));
   await options.getByRole('button', { name: 'Back up and replace my library' }).click();
   await expect(options.getByText(/Your library is as it was before/)).toBeVisible({ timeout: 60_000 });
   await options.getByRole('button', { name: 'Back up now' }).click();

@@ -1,4 +1,4 @@
-// Copied from the Seen extension (know-everything, commit 1f445a4, extension/src/url/normalize.ts). Keep in step by hand.
+// Began as a copy from the Seen extension (know-everything, commit 1f445a4, extension/src/url/normalize.ts). The two are separate now: change this one freely.
 /**
  * URL normalization: reduces a page URL to a stable key (spec: url-matching).
  *
@@ -47,7 +47,7 @@ function isTrackingParam(name: string): boolean {
 }
 
 /** Fragment parameters that carry credentials; such a fragment is never stored. */
-const SECRET_FRAGMENT = /(?:^|[#&?/])(?:access_token|id_token|refresh_token|token|code|state)=/i;
+export const SECRET_FRAGMENT = /(?:^|[#&?/])(?:access_token|id_token|refresh_token|token|code|state)=/i;
 
 /** The part of a URL fragment that belongs in the key, or '' if none. */
 function routeFragment(hash: string): string {

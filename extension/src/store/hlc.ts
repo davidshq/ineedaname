@@ -1,4 +1,4 @@
-// Copied from the Seen extension (know-everything, commit 1f445a4, extension/src/sync/hlc.ts). Keep in step by hand.
+// Began as a copy from the Seen extension (know-everything, commit 1f445a4, extension/src/sync/hlc.ts). The two are separate now: change this one freely.
 /**
  * Hybrid logical clock (spec: mark-merge, "Hybrid logical clock stamps").
  *
