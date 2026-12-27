@@ -7,12 +7,25 @@ import { button, count, el, newId } from '../ui/dom';
 
 const lines = (...items: (string | false)[]) => el('ul', {}, ...items.filter((i) => i !== false).map((i) => el('li', {}, i)));
 
+const withHighlights = (entries: { annotations: number }[]) => {
+  const lost = entries.reduce((n, e) => n + e.annotations, 0);
+  return lost ? `, with ${count(lost, 'highlight or note', 'highlights and notes')}` : '';
+};
+const nameOf = ({ title, url }: { title: string; url: string }) => `${title || 'Untitled'}${url ? ` (${url.slice(0, 200)})` : ''}`;
+
 function skippedList({ skipped }: ImportPlan) {
   if (!skipped.length) return '';
-  const lost = skipped.reduce((n, s) => n + s.annotations, 0);
   return el('details', {},
-    el('summary', {}, `${count(skipped.length, 'entry', 'entries')} can't be imported${lost ? `, with ${count(lost, 'highlight or note', 'highlights and notes')}` : ''}`),
-    el('ul', {}, ...skipped.map((s) => el('li', {}, `${s.reason}: ${s.title || 'Untitled'}${s.url ? ` (${s.url.slice(0, 200)})` : ''}`))));
+    el('summary', {}, `${count(skipped.length, 'entry', 'entries')} can't be imported${withHighlights(skipped)}`),
+    lines(...skipped.map((s) => `${s.reason}: ${nameOf(s)}`)));
+}
+
+function removedList({ removed }: ImportPlan) {
+  if (!removed.length) return '';
+  return el('details', {},
+    el('summary', {}, `${count(removed.length, 'entry', 'entries')} left out because you deleted the page or changed its address${withHighlights(removed)}`),
+    el('p', {}, 'To bring a deleted page back, save it again yourself. Importing this file after that adds its details and highlights.'),
+    lines(...removed.map(nameOf)));
 }
 
 /** Names what the file has that the library does not take, so that nothing is lost without a word. */
@@ -41,10 +54,11 @@ export function importPanel(library: Library, onDone: () => void) {
     const plan = planImport(source, data, settings.privateByDefault);
     const { counts: c } = plan;
     const nothing = changesNothing(plan);
+    const nothingNew = plan.removed.length ? 'There is nothing to add from this file' : 'Everything in this file is already in your library';
     status.textContent = '';
     panel.hidden = false;
     panel.replaceChildren(
-      el('h3', {}, nothing ? 'Everything in this file is already in your library' : 'This is what will be added'),
+      el('h3', {}, nothing ? nothingNew : 'This is what will be added'),
       note,
       lines(
         `${count(c.newPages, 'new page')}`,
@@ -56,6 +70,7 @@ export function importPanel(library: Library, onDone: () => void) {
         c.repeats > 0 && `${count(c.repeats, 'entry', 'entries')} repeating a page in the same file, which will be combined`,
       ),
       skippedList(plan),
+      removedList(plan),
       leftOutList(plan),
       nothing ? '' : el('p', { class: 'soft' }, 'Imported pages go straight to your library, not to your inbox.'),
       el('div', { class: 'row' },
@@ -78,7 +93,7 @@ export function importPanel(library: Library, onDone: () => void) {
         `Added ${count(c.newPages, 'page')} and ${count(c.newAnnotations, 'highlight or note', 'highlights and notes')}`,
         `Combined ${count(c.repeats + c.changed, 'entry', 'entries')} with pages already there`,
         `Skipped ${count(plan.skipped.length, 'entry', 'entries')}`,
-      ), skippedList(plan), leftOutList(plan), el('div', { class: 'row' }, el('a', { class: 'button', href: '/library.html' }, 'Open library')));
+      ), skippedList(plan), removedList(plan), leftOutList(plan), el('div', { class: 'row' }, el('a', { class: 'button', href: '/library.html' }, 'Open library')));
       await announceChange(null);
       onDone();
     } catch (error) {

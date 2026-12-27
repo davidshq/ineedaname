@@ -244,6 +244,42 @@ describe('planning and writing', () => {
     }
   });
 
+  it('leaves out a page the user deleted, for every kind of file', async () => {
+    for (const [source, key, annotations] of [[file(readBookmarks(DIIGO)), 'example.com/b', 0], [readMemex(FULL), 'example.com/b', 2]] as const) {
+      const library = fresh();
+      await importInto(library, source);
+      await library.deletePage(key);
+      const before = await library.snapshot();
+      const again = await importInto(library, source);
+      expect(again.removed).toEqual([{ title: source.entries.find((e) => e.url.endsWith('/b'))?.title, url: expect.stringContaining('/b') as string, annotations }]);
+      expect(again.counts).toMatchObject({ newPages: 0, newAnnotations: 0 });
+      expect(await library.snapshot()).toEqual(before);
+    }
+  });
+
+  it('leaves out the old address of a moved page, and says which highlights are new', async () => {
+    const library = fresh();
+    await importInto(library, readMemex(MEMEX));
+    await library.editPage('example.com/b', { url: 'https://example.com/moved' });
+    const before = await library.snapshot();
+    expect((await importInto(library, readMemex(MEMEX))).removed).toMatchObject([{ url: 'https://www.example.com/b', annotations: 0 }]);
+    const newer = memex([{ ...MEMEX.pages[0], spaces: ['New Space'], annotations: [annotation('1'), annotation('3')] }]);
+    const plan = await importInto(library, readMemex(newer));
+    expect(plan.removed).toMatchObject([{ annotations: 1 }]);
+    expect(plan.newCollections).toEqual([]);
+    expect(await library.snapshot()).toEqual(before);
+  });
+
+  it('takes a deleted page again, with its highlights, once the user has saved it again', async () => {
+    const library = fresh();
+    await importInto(library, readMemex(MEMEX));
+    await library.deletePage('example.com/b');
+    await library.savePage({ url: 'https://example.com/b', title: 'Mine', description: '', tags: [], collections: [], private: true });
+    expect((await importInto(library, readMemex(MEMEX))).removed).toEqual([]);
+    expect(await library.getPage('example.com/b')).toMatchObject({ title: 'Mine', tags: ['m'] });
+    expect(await library.annotationsFor('example.com/b')).toHaveLength(2);
+  });
+
   it('leaves the inbox alone', async () => {
     const library = fresh();
     await library.savePage({ url: 'https://example.com/b', title: 'Mine', description: '', tags: [], collections: [], private: true });

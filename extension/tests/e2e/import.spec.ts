@@ -45,6 +45,50 @@ test('names what a Memex file has that is not imported, before and after', async
   await expect(library.getByText('1 item', { exact: true })).toBeVisible();
 });
 
+test('leaves out pages that were deleted or moved, and lists them before and after', async ({ context }) => {
+  const page = await open(context, 'options.html');
+  const entry = (name: string) => ({
+    url: `https://example.com/${name}`, title: `Page ${name}`, spaces: [],
+    annotations: [{ id: name, quote: `Words of ${name}`, note: '', color: null, created: null, edited: null, selector: null }],
+  });
+  const memex = (...names: string[]) => JSON.stringify({ format: 'memex-v1-export', version: 1, pages: names.map(entry) });
+  await choose(page, 'library.json', memex('gone', 'old'));
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 2 pages')).toBeVisible();
+
+  const library = await open(context, 'library.html');
+  const details = library.getByRole('complementary');
+  await library.getByRole('button', { name: /^Everything/ }).click();
+  await library.getByRole('option', { name: /Page gone/ }).click();
+  await details.getByRole('button', { name: 'Delete' }).click();
+  await details.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(library.getByText('1 item', { exact: true })).toBeVisible();
+  await library.getByRole('option', { name: /Page old/ }).click();
+  await details.getByRole('button', { name: 'Edit' }).click();
+  await details.getByLabel('URL').fill('https://example.com/new');
+  await details.getByRole('button', { name: 'Save changes' }).click();
+  await expect(details.getByRole('link', { name: 'Open page' })).toHaveAttribute('href', 'https://example.com/new');
+
+  await choose(page, 'library.json', memex('gone', 'old'));
+  await expect(page.getByRole('heading', { name: 'There is nothing to add from this file' })).toBeVisible();
+  await choose(page, 'library.json', memex('gone', 'old', 'third'));
+  await expect(page.getByText('1 new page', { exact: true })).toBeVisible();
+  const list = page.getByText('2 entries left out because you deleted the page or changed its address, with 1 highlight or note');
+  const names = ['gone', 'old'].map((name) => page.getByText(`Page ${name} (https://example.com/${name})`));
+  await list.click();
+  for (const name of names) await expect(name).toBeVisible();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText('Added 1 page and 1 highlight or note')).toBeVisible();
+  await list.click();
+  for (const name of names) await expect(name).toBeVisible();
+
+  await library.reload();
+  await library.getByRole('button', { name: /^Everything/ }).click();
+  await expect(library.getByText('2 items', { exact: true })).toBeVisible();
+  await expect(library.getByRole('option', { name: /Page gone/ })).toHaveCount(0);
+  await expect(library.getByRole('option', { name: /Page old/ })).toHaveCount(1);
+});
+
 test('works the preview out again if the library changed meanwhile', async ({ context }) => {
   const page = await open(context, 'options.html');
   const first = makeLibrary(1).pages[0]?.url ?? '';

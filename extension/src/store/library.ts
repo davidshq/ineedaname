@@ -220,11 +220,15 @@ export class Library {
     return this.readMeta<number | null>('unsavedSince', null);
   }
 
-  /** Everything not deleted, with the change counter it was read at. Slow and large: loadList is enough unless highlights are needed. */
-  async load(): Promise<LibraryData & { change: number }> {
+  /**
+   * Everything not deleted, with the change counter it was read at. Slow and large: loadList is enough unless highlights are needed.
+   * `deletedPages` has the keys of the deletion records, which deleting a page leaves and so does changing its address.
+   */
+  async load(): Promise<LibraryData & { change: number; deletedPages: Set<string> }> {
     const { change, ...all } = await this.snapshot();
     const live = <T extends { deleted: Stamp | null }>(rows: T[]) => rows.filter((r) => r.deleted === null);
-    return { pages: live(all.pages), annotations: live(all.annotations), collections: live(all.collections), change };
+    const deletedPages = new Set(all.pages.filter((p) => p.deleted !== null).map((p) => p.key));
+    return { pages: live(all.pages), annotations: live(all.annotations), collections: live(all.collections), change, deletedPages };
   }
 
   /** Everything, deletion records included, as of one moment. */

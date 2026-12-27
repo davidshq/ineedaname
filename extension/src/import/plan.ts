@@ -50,6 +50,13 @@ export interface SkippedEntry {
   annotations: number;
 }
 
+export interface RemovedEntry {
+  title: string;
+  url: string;
+  /** Highlights and notes that are nowhere in the library. Those of a moved page went with it. */
+  annotations: number;
+}
+
 export interface ImportPlan extends ImportChanges {
   counts: {
     /** Entries in the file. */
@@ -64,6 +71,8 @@ export interface ImportPlan extends ImportChanges {
     newAnnotations: number;
   };
   skipped: SkippedEntry[];
+  /** Entries for pages that the user deleted or moved to another address. */
+  removed: RemovedEntry[];
   leftOut: LeftOut[];
 }
 
@@ -71,7 +80,7 @@ type Draft = PageFields & { isNew: boolean };
 
 export function planImport(
   { entries, collections, leftOut }: ImportFile,
-  library: LibraryData & { change: number },
+  library: LibraryData & { change: number; deletedPages: ReadonlySet<string> },
   privateByDefault: boolean,
 ): ImportPlan {
   const existing = new Map(library.pages.map((p) => [p.key, p]));
@@ -89,6 +98,7 @@ export function planImport(
     changedCollections: [],
     counts: { entries: entries.length, newPages: 0, repeats: 0, matched: 0, changed: 0, newAnnotations: 0 },
     skipped: [],
+    removed: [],
     leftOut,
   };
 
@@ -122,6 +132,12 @@ export function planImport(
     if (key === null) {
       const reason = entry.url ? 'Not a web address' : 'No address';
       plan.skipped.push({ title: entry.title, url: entry.url, reason, annotations: entry.annotations.length });
+      continue;
+    }
+    // Before anything of the entry is used, or its collections would be created.
+    if (library.deletedPages.has(key)) {
+      const annotations = entry.annotations.filter((a) => !knownAnnotations.has(a.id)).length;
+      plan.removed.push({ title: entry.title, url: entry.url, annotations });
       continue;
     }
     const incoming: PageFields = {

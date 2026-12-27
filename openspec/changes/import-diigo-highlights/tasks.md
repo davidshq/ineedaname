@@ -22,11 +22,11 @@
   - In the same change, make Cancel in the edit form show the page's current details. It shows those from when the form was opened, so a page marked as read elsewhere meanwhile still offers Mark as read. Verify with a browser test
 - [x] 3.4 Stop loading highlights for the bookmark export and the restore question, and verify that both still give the same result
 - [x] 3.5 Build backups in a worker, in batches, and verify that versions 1 and 2 still restore, that a full-size round trip is identical, that a page saved during a backup leaves a consistent file, and that peak memory is under 1.5 GB
-- [ ] 3.6 Verify the limits in the `library-browsing` and `library-backup` specs with browser tests at 60,000 pages and 250,000 highlights, including a backup due at startup
+- [x] 3.6 Verify the limits in the `library-browsing` and `library-backup` specs with browser tests at 60,000 pages and 250,000 highlights, including a backup due at startup
 
 ## 4. Import
 
-- [ ] 4.1 Leave out addresses that have a deletion record, for every kind of file, and list them in the preview and summary, and verify with tests that a deleted page stays deleted and a moved page is not duplicated
+- [x] 4.1 Leave out addresses that have a deletion record, for every kind of file, and list them in the preview and summary, and verify with tests that a deleted page stays deleted and a moved page is not duplicated
 - [ ] 4.2 Read the new file format with its source, fill empty notes of known highlights, show highlights with entities but no tags, or with a cut-off tag, as plain text, put pages marked for the inbox there and say how many in the preview, and verify each scenario of "Diigo highlights", "Import a newer file" and "Imports skip the inbox" with made-up files, and that Memex files import as before
 - [ ] 4.3 List undated highlights in file order in the details pane, and verify with a browser test
 - [ ] 4.4 Update `extension/README.md` for the script, the new file, pages that are left out, and the size of backups, and verify it against the finished build

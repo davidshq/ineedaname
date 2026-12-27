@@ -75,7 +75,7 @@ The library will have about 258,300 highlights in all, and the made-up one has 2
 
 **What the source lacks is left empty.** An undated highlight does not take its bookmark's date. Each highlight's place in the file is kept in `original`, and the details pane falls back on it, because ids would otherwise give a random order.
 
-**Imports leave out addresses that have a deletion record.** Deleting a page leaves such a record, and so does changing its address. One rule therefore covers both, for every kind of file. The preview lists what was left out. New highlights for a moved page are left out too. Recording where a page moved would avoid that, and can wait until sync needs it.
+**Imports leave out addresses that have a deletion record.** Deleting a page leaves such a record, and so does changing its address. One rule therefore covers both, for every kind of file. The preview and the summary list what was left out. Saving a deleted page again by hand removes its deletion record, and the next import then adds its details and highlights. New highlights for a moved page are left out too. Recording where a page moved would avoid that, and can wait until sync needs it.
 
 **One row of search text for each page.** A new table, `searchText`, holds the page key, the number of highlights, their text in lowercase, and their collections. The library page loads pages and these rows. The details pane, and list rows whose match is in a highlight, read highlights when shown, which takes 0.1 ms for a page. Two alternatives were measured: smaller highlight records still took 1.7 to 3.4 s to load, and searching from disk took 0.65 to 0.85 s for each search. A search index for any part of a word would be large and complicated, and scanning is well inside the limit.
 
@@ -101,6 +101,18 @@ Measured after task 3.5 with the full-size made-up library, whose backup is 420 
 | Time | 11 s | 10 s, or 14 s when it starts again |
 
 The peak is about twice the size of the text, so it grows with the library. It would reach 1.5 GB at about 1.5 times this size. These are proportional shares of memory, read from the system every 25 ms, so the figures before are lower than the 4.1 GB in the first table, which was measured in another way.
+
+The limits in the specs, measured in task 3.6 by `extension/tests/e2e/speed.spec.ts` with the same library, first alone and then with three other browser tests running:
+
+| | Limit | Alone | With other tests |
+| --- | --- | --- | --- |
+| Open the library | 2 s | 1.3 s | 1.3 s |
+| Open it at startup with a backup due | 2 s | 1.4 s | 1.7 s |
+| Slowest search | 200 ms | 43 ms | 42 ms |
+| Slowest search during a backup | 200 ms | 53 ms | 56 ms |
+| Longest pause that a backup causes | 100 ms | 24 ms | 13 ms |
+
+With the backup built on the page's own thread again, the longest pause is 644 ms and the test fails.
 
 **Restoring accepts any stamp.** The clock code refuses stamps more than a year ahead, which protects a sync from one bad device. A user's own backup is not a stranger's data, so restoring sets the clock to the latest stamp in the file. This is done in the store; the shared clock file is unchanged.
 

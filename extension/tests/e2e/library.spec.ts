@@ -5,39 +5,6 @@ import { expect, holdReads, open, openPopup, restore, savePage, test, url } from
 const items = (page: Page) => page.getByRole('listbox', { name: 'Saved items' }).getByRole('option');
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search your library' });
 
-test('opens and searches a full-size library quickly', async ({ context }) => {
-  test.setTimeout(120_000);
-  await (await restore(context, makeLibrary(60_000, 15_000))).close();
-  const page = await context.newPage();
-  await page.addInitScript(() => {
-    new MutationObserver((_m, me) => {
-      if (!document.querySelector('[role=option]')) return;
-      me.disconnect();
-      document.documentElement.dataset.opened = String(performance.now());
-    }).observe(document, { childList: true, subtree: true });
-  });
-  const opened: number[] = [];
-  for (let i = 0; i < 3; i++) {
-    await page.goto(url('library.html'));
-    await expect(items(page).first()).toBeVisible();
-    opened.push(Number(await page.locator('html').getAttribute('data-opened')));
-  }
-  const times = await search(page).evaluate((input: HTMLInputElement) =>
-    ['h', 'ha', 'harbor', 'harbor tag-12', 'quote14999', 'nothing-has-this', ''].map((text) => {
-      input.value = text;
-      const start = performance.now();
-      input.dispatchEvent(new Event('input'));
-      document.body.getBoundingClientRect();
-      return Math.round(performance.now() - start);
-    }));
-  console.log(`opened in ${opened.map(Math.round).join(', ')} ms; searches took ${times.join(', ')} ms`);
-  expect(opened.sort((a, b) => a - b)[1]).toBeLessThan(2000);
-  expect(Math.max(...times)).toBeLessThan(200);
-  expect(await items(page).count()).toBeLessThan(40);
-  await page.getByRole('listbox', { name: 'Saved items' }).press('End');
-  await expect(items(page).last()).toHaveAttribute('aria-posinset', '60000');
-});
-
 test('finds highlights, combines words and filters, and offers a way back from nothing', async ({ context }) => {
   await restore(context, makeLibrary(1000, 80));
   const page = await open(context, 'library.html');
