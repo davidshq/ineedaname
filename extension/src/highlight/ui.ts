@@ -1,5 +1,6 @@
 /** What the extension adds to a page: the bar at a selection or a highlight, messages, and the panel at the side. */
 import { button, confirmButton, count, day, el } from '../ui/dom';
+import type { Notice } from '../visits/say';
 import type { Placed, State } from './placing';
 import css from './ui.css?inline';
 
@@ -17,6 +18,9 @@ export interface PageActions {
   remove: (id: string) => Promise<void>;
   /** The panel was opened, so look again for what was not found. */
   opened: () => void;
+  /** The saved page has moved to this address. */
+  useAddress: () => Promise<void>;
+  notSame: () => Promise<void>;
 }
 
 interface Item {
@@ -34,9 +38,11 @@ export class PageUi {
   private readonly tab = el('button', { type: 'button', class: 'tab', 'aria-expanded': 'false', hidden: true });
   private readonly heading = el('h2', {});
   private readonly list = el('ul', {});
+  private readonly notice = el('div', { class: 'notice', hidden: true });
+  private noticed = '';
   private readonly close = button('Close', () => this.closePanel(), 'quiet');
   private readonly panel = el('section', { class: 'panel', 'aria-label': 'Highlights on this page', hidden: true },
-    el('div', { class: 'top' }, this.heading, this.close), this.list);
+    el('div', { class: 'top' }, this.heading, this.close), this.notice, this.list);
   private readonly items = new Map<string, Item>();
   private placed: Placed[] = [];
   private barAt: Range | null = null;
@@ -146,16 +152,41 @@ export class PageUi {
 
   // ---- the panel
 
-  show(placed: Placed[]): void {
+  show(placed: Placed[], notice: (Notice & { link: string | null }) | null): void {
     this.placed = placed;
+    this.showNotice(notice);
     const missing = placed.filter((p) => p.state === 'missing').length;
     const total = count(placed.length, 'highlight');
     this.heading.textContent = total;
-    this.tab.replaceChildren(total, missing ? el('span', { class: 'problem' }, `${missing.toLocaleString()} missing`) : '');
+    this.tab.replaceChildren(total, missing ? el('span', { class: 'problem' }, `${missing.toLocaleString()} missing`) : '', notice ? el('span', {}, notice.short) : '');
     const none = placed.length === 0;
     if (none && !this.panel.hidden) this.closePanel();
     this.tab.hidden = none || !this.panel.hidden;
     if (!this.panel.hidden) this.fill();
+  }
+
+  /** The sentence about the whole page. It is said once, as the panel may be closed. */
+  private showNotice(notice: (Notice & { link: string | null }) | null): void {
+    const now = JSON.stringify(notice);
+    if (now === this.noticed) return;
+    const { short: before } = (JSON.parse(this.noticed || 'null') ?? {}) as Partial<Notice>;
+    this.noticed = now;
+    const hadFocus = this.notice.matches(':focus-within');
+    this.notice.hidden = notice === null;
+    if (!notice) {
+      this.notice.replaceChildren();
+    } else {
+      this.notice.replaceChildren(
+        el('p', {}, notice.text),
+        notice.offer ? el('div', { class: 'confirm' },
+          button('Use this address', () => void this.actions.useAddress(), 'primary'),
+          button('Not the same page', () => void this.actions.notSame())) : '',
+        notice.link ? el('p', {}, el('a', { href: notice.link, target: '_blank', rel: 'noopener noreferrer' }, 'Look for a copy in the Internet Archive')) : '',
+        notice.link ? el('p', { class: 'soft' }, "This sends the page's address to archive.org.") : '',
+      );
+      if (notice.short !== before) this.say(`${notice.short}.`);
+    }
+    if (hadFocus && !this.panel.hidden) (this.notice.querySelector('button') ?? this.close).focus();
   }
 
   openPanel(): void {

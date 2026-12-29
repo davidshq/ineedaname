@@ -5,8 +5,10 @@ import { iconImages } from '../src/indicator/icon';
 import { refreshTab, type IndicatorDeps } from '../src/indicator/refresh';
 import { announceChange, requestBuild, type Message } from '../src/messages';
 import { Library } from '../src/store/library';
+import { archivedAddress } from '../src/url/archive';
 import { normalizeUrl } from '../src/url/normalize';
 import { blockedBy } from '../src/url/site';
+import { noteArrival, noteStart } from '../src/visits/visits';
 
 const CHECK_BACKUP = 'check-backup';
 
@@ -86,7 +88,26 @@ export default defineBackground(() => {
     await Promise.all(tabs.map((t) => (t.id === undefined || !concerned(t.url ?? '') ? undefined : tell(t.id, { type: 'look-again' }))));
   }
 
-  const onPages = (keys: string[] | null) => (address: string) => keys === null || keys.includes(normalizeUrl(address) ?? '');
+  /** Tells the tabs that show these pages, also those at an address that a saved one leads to, and archived copies. */
+  async function tellPages(keys: string[] | null): Promise<void> {
+    // A page that was deleted or got another address no longer says which tabs showed it.
+    if (keys === null || (await Promise.all(keys.map((key) => library.getPage(key)))).includes(undefined)) return tellTabs(() => true);
+    const visits = await Promise.all(keys.map((key) => library.visit(key)));
+    const wanted = new Set([...keys, ...visits.flatMap((v) => v?.leadsTo ?? [])]);
+    await tellTabs((address) => [address, archivedAddress(address) ?? ''].some((a) => wanted.has(normalizeUrl(a) ?? '')));
+  }
+
+  /**
+   * What is still being stored about the way of each tab. A page asks for its highlights right after it arrives, so its
+   * answer waits for this. Nothing is lost if the worker stops: then nothing is being stored.
+   */
+  const ways = new Map<number, Promise<void>>();
+  function onItsWay(tabId: number, work: () => Promise<void>): void {
+    const next = (ways.get(tabId) ?? Promise.resolve()).then(work)
+      .catch((error: unknown) => console.warn(`Could not store where tab ${tabId} came from`, error))
+      .finally(() => { if (ways.get(tabId) === next) ways.delete(tabId); });
+    ways.set(tabId, next);
+  }
 
   async function start(): Promise<void> {
     await browser.alarms.create(CHECK_BACKUP, { periodInMinutes: 60, delayInMinutes: 1 });
@@ -95,7 +116,10 @@ export default defineBackground(() => {
   }
 
   browser.runtime.onInstalled.addListener(() => void start());
-  browser.runtime.onStartup.addListener(() => void start());
+  browser.runtime.onStartup.addListener(() => {
+    library.forgetArrivals().catch((error: unknown) => console.warn('Could not forget where tabs came from', error));
+    void start();
+  });
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === CHECK_BACKUP) void backups.runIfDue();
   });
@@ -108,6 +132,16 @@ export default defineBackground(() => {
     if (change.url !== undefined) void tell(tabId, { type: 'look-again' });
   });
 
+  // The page itself, not one in a frame or one that Chrome loads ahead.
+  const isPage = (d: { frameId: number; documentLifecycle?: string }) => d.frameId === 0 && d.documentLifecycle !== 'prerender';
+  chrome.webNavigation.onBeforeNavigate.addListener((d) => {
+    if (isPage(d)) onItsWay(d.tabId, () => noteStart(library, d.tabId, d.url));
+  });
+  chrome.webNavigation.onCommitted.addListener((d) => {
+    if (isPage(d)) onItsWay(d.tabId, () => noteArrival(library, d.tabId, d.url, d.transitionQualifiers.includes('server_redirect'), Date.now()));
+  });
+  browser.tabs.onRemoved.addListener((tabId) => onItsWay(tabId, () => library.setArrival(tabId, null)));
+
   browser.commands.onCommand.addListener((command, tab) => {
     if (tab?.id !== undefined && (command === 'highlight-selection' || command === 'open-panel')) void tell(tab.id, { type: command });
   });
@@ -117,17 +151,19 @@ export default defineBackground(() => {
       const { tab, frameId } = sender;
       const asked = readPageMessage(raw);
       if (!asked || frameId !== 0 || !tab?.url) return false;
-      const changed = (key: string) => {
+      const { id, url, title = '' } = tab;
+      const changed = (...keys: string[]) => {
         // A message from here does not reach this worker, so it does its own part itself.
-        void Promise.all([refreshAllTabs(), tellTabs(onPages([key])), announceChange([key])]);
+        void Promise.all([refreshAllTabs(), tellPages(keys), id === undefined ? undefined : tell(id, { type: 'look-again' }), announceChange(keys)]);
       };
-      void answerPage(library, asked, { url: tab.url, title: tab.title ?? '' }, changed).then(reply);
+      const before = id === undefined ? undefined : ways.get(id);
+      void Promise.resolve(before).then(() => answerPage(library, asked, { id, url, title }, changed)).then(reply);
       return true;
     }
     const message = raw as Message;
     if (message.type === 'library-changed') {
       // Nobody waits for the pages, as one that hangs would then hold up whoever announced the change.
-      void tellTabs(onPages(message.keys));
+      void tellPages(message.keys);
       void refreshAllTabs().finally(() => reply());
       return true;
     }

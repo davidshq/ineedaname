@@ -6,6 +6,8 @@ import type { AnnotationRecord, CollectionRecord } from '../store/types';
 import { button, confirmButton, count, day, el } from '../ui/dom';
 import { pageForm, type PageForm } from '../ui/page-form';
 import { webAddress } from '../url/address';
+import { archiveLink } from '../url/archive';
+import { visitNote } from '../visits/say';
 import type { Item } from './search';
 
 /** The pane that shows, edits and deletes the chosen item. */
@@ -79,6 +81,16 @@ export function detailsPane(o: {
     return box;
   }
 
+  /** What the last visit found, if something was wrong. Read now, like the highlights. */
+  function lastVisit(key: string): HTMLElement {
+    const box = el('div', { class: 'soft' });
+    o.library.visit(key).then(
+      (visit) => { box.textContent = visit ? visitNote(visit) : ''; },
+      (error: unknown) => box.replaceChildren(el('div', { role: 'alert', class: 'problem' }, explain(error, 'reading what the last visit found'))),
+    );
+    return box;
+  }
+
   function show(item: Item | undefined) {
     editing = false;
     open = null;
@@ -86,6 +98,7 @@ export function detailsPane(o: {
     const { page, highlights } = item;
     const problem = el('div', { role: 'alert', class: 'problem' });
     const link = webAddress(page.url);
+    const copy = archiveLink(page.url, page.savedAt);
     const names = namesOf(page.collections);
     const published = [
       page.authors.length ? `By ${page.authors.join(', ')}` : '',
@@ -99,6 +112,7 @@ export function detailsPane(o: {
       el('h2', {}, page.title || page.url),
       link ? el('a', { class: 'link', href: link, target: '_blank', rel: 'noopener noreferrer' }, page.url) : el('span', { class: 'link' }, page.url),
       el('div', { class: 'soft' }, `Saved: ${day(page.savedAt)}. ${page.private ? 'Private' : 'Not private'}. ${inInbox ? 'In your inbox' : 'Read'}.`),
+      lastVisit(page.key),
       ...published.map((line) => el('div', { class: 'soft' }, line)),
       names ? el('div', { class: 'soft' }, `In ${names}`) : '',
       page.tags.length ? el('div', { class: 'row' }, ...page.tags.map((t) => el('span', { class: 'chip' }, t))) : '',
@@ -109,6 +123,7 @@ export function detailsPane(o: {
           return { keys: [page.key], show: page.key };
         }), 'primary'),
         link ? el('a', { class: 'button', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open page') : '',
+        copy ? el('a', { class: 'button', href: copy, target: '_blank', rel: 'noopener noreferrer' }, 'Look in the Internet Archive') : '',
         button('Edit', () => void edit(item))),
       problem,
       highlights.count ? highlightsOf(page.key) : '',

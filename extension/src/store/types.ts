@@ -103,6 +103,36 @@ export interface LibraryData {
   collections: CollectionRecord[];
 }
 
+/**
+ * What the last visit to a saved page found, kept only if something was wrong. It belongs to this browser, so it is not
+ * backed up: visiting the page finds it again.
+ */
+export interface Visit {
+  /** The saved page. */
+  key: string;
+  at: number;
+  /** Gone for 404 and 410 only. Any other error says little about whether the page still exists. */
+  state: 'gone' | 'refused' | 'moved' | 'none-found';
+  /** The error that the site answered with, or null. */
+  status: number | null;
+  /** The key and address that the saved address led to, on this visit or an earlier one, or null. */
+  leadsTo: string | null;
+  address: string | null;
+  /** How many of its highlights were at that address when some were last found there. */
+  found: number;
+  /** The user said that the address it leads to is another page. */
+  dismissed: boolean;
+}
+
+/** A tab that is on its way from a saved address, or has arrived from one somewhere else. */
+export interface Arrival {
+  /** The saved page. */
+  key: string;
+  at: number;
+  /** The key of the address that it was redirected to, or null while it is on its way. */
+  to: string | null;
+}
+
 /** Everything a backup holds, deletion records included. */
 export interface Snapshot extends LibraryData {
   settings: Settings;

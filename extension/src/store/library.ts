@@ -11,6 +11,7 @@ import {
   NO_BACKUPS,
   type AnnotationFields,
   type AnnotationRecord,
+  type Arrival,
   type BackupStatus,
   type CollectionRecord,
   type EnteredFields,
@@ -21,6 +22,7 @@ import {
   type PageRecord,
   type Settings,
   type Snapshot,
+  type Visit,
 } from './types';
 import { blankPageDetails, upgradeAnnotation, upgradeCollection, upgradePage } from './upgrade';
 
@@ -72,6 +74,8 @@ interface MetaRow {
 }
 
 const BATCH = 5000;
+
+const ARRIVAL = 'arrival:';
 
 const BLANK_PAGE: PageFields = {
   url: '',
@@ -146,6 +150,7 @@ export class Library {
   private readonly collections: Table<CollectionRecord, string>;
   private readonly meta: Table<MetaRow, string>;
   private readonly searchText: Table<SearchTextRow, string>;
+  private readonly visits: Table<Visit, string>;
 
   constructor(
     name = 'library',
@@ -168,11 +173,13 @@ export class Library {
       const annotations = tx.table<AnnotationRecord, string>('annotations');
       await writeSearchText(annotations, tx.table('searchText'), await annotatedPages(annotations));
     });
+    this.db.version(4).stores({ visits: 'key, leadsTo' });
     this.pages = this.db.table('pages');
     this.annotations = this.db.table('annotations');
     this.collections = this.db.table('collections');
     this.meta = this.db.table('meta');
     this.searchText = this.db.table('searchText');
+    this.visits = this.db.table('visits');
   }
 
   close(): void {
@@ -344,6 +351,7 @@ export class Library {
       if (target && target.deleted === null) throw new AlreadySavedError(newKey);
       const moved = { ...next, key: newKey, stamps: stampAll(pageFields(next), stamp) };
       await this.putPages([this.tombstone(key, stamp), moved], [current, target]);
+      await this.visits.delete(key);
       const attached = await this.annotations.where('pageKey').equals(key).toArray();
       await this.putAnnotations(attached.map((a) => stamped(a, { pageKey: newKey }, stamp)));
     });
@@ -355,6 +363,7 @@ export class Library {
     if (!(await this.getPage(key))) return;
     await this.change(async (stamp) => {
       await this.putPages([this.tombstone(key, stamp)], [await this.pages.get(key)]);
+      await this.visits.delete(key);
       const attached = await this.annotations.where('pageKey').equals(key).toArray();
       await this.putAnnotations(attached.map((a) => ({ ...a, ...BLANK_HIGHLIGHT, deleted: a.deleted ?? stamp })));
     });
@@ -524,7 +533,7 @@ export class Library {
   async replaceAll(next: Snapshot, basedOn: number): Promise<void> {
     await this.change(async () => {
       if ((await this.changeCounter()) !== basedOn) throw new LibraryChangedError();
-      await Promise.all([this.pages.clear(), this.annotations.clear(), this.collections.clear(), this.searchText.clear()]);
+      await Promise.all([this.pages.clear(), this.annotations.clear(), this.collections.clear(), this.searchText.clear(), this.visits.clear()]);
       const counts = new Map<string, number>();
       let latest: Stamp | undefined;
       const seen = (r: { stamps: Record<string, Stamp>; deleted: Stamp | null }) => {
@@ -551,6 +560,47 @@ export class Library {
       // stamps from any time: the user's own backup may have been made while the clock was years ahead.
       await this.writeMeta('lastStamp', maxStamp(await this.readMeta<Stamp | null>('lastStamp', null), latest));
     });
+  }
+
+  // ---- what visits found (not a change to the library)
+
+  visit(key: string): Promise<Visit | undefined> {
+    return this.visits.get(key);
+  }
+
+  /** The visits that ended at this page, the latest first. */
+  async visitsTo(key: string): Promise<Visit[]> {
+    return (await this.visits.where('leadsTo').equals(key).toArray()).sort((a, b) => b.at - a.at);
+  }
+
+  /**
+   * Stores what a visit to a page found, worked out from what is known, or removes it if that gives null.
+   * A page that is no longer saved has none.
+   */
+  async updateVisit(key: string, next: (known: Visit | undefined) => Omit<Visit, 'key' | 'at'> | null): Promise<void> {
+    await this.db.transaction('rw', this.pages, this.visits, async () => {
+      const known = await this.visits.get(key);
+      const wanted = (await this.getPage(key)) ? next(known) : null;
+      if (wanted && wanted === known) return;
+      if (wanted) await this.visits.put({ ...wanted, key, at: this.now() });
+      else if (known) await this.visits.delete(key);
+    });
+  }
+
+  /** Kept here and not in memory, as the browser can stop the worker before the tab arrives. */
+  async arrival(tabId: number): Promise<Arrival | null> {
+    return this.readMeta<Arrival | null>(`${ARRIVAL}${tabId}`, null);
+  }
+
+  async setArrival(tabId: number, arrival: Omit<Arrival, 'at'> | null): Promise<void> {
+    const name = `${ARRIVAL}${tabId}`;
+    if (arrival) await this.writeMeta(name, { ...arrival, at: this.now() } satisfies Arrival);
+    else if (await this.meta.get(name)) await this.meta.delete(name);
+  }
+
+  /** Tabs get new numbers when the browser starts. */
+  async forgetArrivals(): Promise<void> {
+    await this.meta.where('name').startsWith(ARRIVAL).delete();
   }
 
   // ---- backup bookkeeping (not a change to the library)

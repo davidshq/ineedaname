@@ -18,7 +18,8 @@ npm run build
 3. Pin the icon: an outlined ribbon means the page isn't saved, a filled one with a check means it is.
 
 Chrome says that the extension can read and change your data on all websites. It needs that to show your highlights as
-soon as a page opens. You can [turn it off for a site](#turn-highlighting-off-for-a-site).
+soon as a page opens. You can [turn it off for a site](#turn-highlighting-off-for-a-site). It also uses Chrome's
+`webNavigation` permission, to notice when a saved address leads to another one. Addresses that aren't in your library are not stored.
 
 To update, choose **Back up now** in the library, build again, and press the reload button on the extension's card.
 The first start after an update may take several seconds while the library is brought up to date. **Do not remove the extension to
@@ -52,6 +53,24 @@ their page, but not your notes or tags.
 
 The first time an imported highlight is found, its place on the page is stored. A visit can therefore change the library,
 and lead to a backup.
+
+### When a page has moved, is gone, or has changed
+
+The panel then says so above the list, and the library shows it in the page's details until a visit finds the page in order.
+
+- **Saved under another address:** the site sent you from the saved address to a new one, and some of your highlights are
+  there. They are drawn, and new ones are added to the saved page. **Use this address** changes the page's address in your library and
+  nothing else. **Not the same page** takes the highlights off, and they don't come back there.
+- **Saved address leads here:** the site sent you to a page with none of your highlights, such as its home page.
+- **Page gone:** the site answered 404 or 410.
+- **Page not shown:** the site answered with another error. It may be temporary, or you may need to sign in.
+- **Page has changed:** the page is there, but none of your highlights are.
+
+For a moved page without highlights, open the popup to use the new address. Moves that a script on the page makes are not noticed.
+
+**Look for a copy in the Internet Archive** is in the panel in these cases, and for every saved page in the popup and the library. It asks for
+the copy closest to the day you saved the page, and there may be none. It sends the page's address to archive.org, but only when you
+choose it. Your highlights are drawn on archived copies too.
 
 ### Turn highlighting off for a site
 
@@ -163,7 +182,8 @@ refuses newer backups.
 | `npm run diigo-download`, `npm run diigo-convert` | See [Diigo highlights](#diigo-highlights) |
 
 `npm run build` writes to `.output/chrome-mv3`. If your own browser loads the extension from there,
-it picks up the new build the next time it starts or reloads. Back up first, or build in a copy of this folder.
+press the reload button on its card right after building. A restart is not enough: Chrome then shows the new pages
+but keeps running the old background worker. Back up first, or build in a copy of this folder.
 `npm run e2e` builds into `.output/chrome-mv3-e2e` instead, so it never touches that build.
 
 To run `npm test` before every push, turn on the hook once in each clone, from the root of the repo:

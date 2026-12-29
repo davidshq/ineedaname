@@ -12,3 +12,4 @@ h1 { font-size: 20px; overflow-wrap: anywhere; }
 .spread { justify-content: space-between; margin: 0 -8px; }
 #site { padding: 8px 16px; background: var(--mist); overflow-wrap: anywhere; }
 #site:empty { display: none; }
+.address { overflow-wrap: anywhere; }

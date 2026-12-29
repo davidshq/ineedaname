@@ -44,5 +44,10 @@ li > * + * { margin-top: 6px; }
 div.quote { border-left-color: #8791a8; }
 .note { white-space: pre-line; overflow-wrap: anywhere; }
 .state { font-size: 14px; font-weight: 600; }
+.notice { padding: 10px 14px; border-bottom: 1px solid #8791a8; background: #f3f5fb; overflow-wrap: anywhere; max-height: 50%; overflow-y: auto; }
+.notice:not([hidden]) { display: grid; gap: 8px; }
+.notice p { margin: 0; }
+.notice .confirm { gap: 8px; }
+a { color: #2340b5; font-weight: 600; }
 
 @media print { .ui { display: none; } }

@@ -5,8 +5,10 @@ import type { EnteredFields, PageRecord } from '../../src/store/types';
 import { button, confirmButton, count, day, el, required } from '../../src/ui/dom';
 import { pageForm } from '../../src/ui/page-form';
 import { addressToSave } from '../../src/url/address';
+import { archiveLink } from '../../src/url/archive';
 import { normalizeUrl } from '../../src/url/normalize';
 import { blockedBy, siteOf } from '../../src/url/site';
+import { pageForTab } from '../../src/visits/visits';
 
 const library = new Library();
 const main = required<HTMLElement>('#main');
@@ -92,6 +94,7 @@ async function showSaved(key: string, tabId: number | undefined, done = ''): Pro
     }
   };
   const inInbox = page.inbox === 1;
+  const copy = archiveLink(page.url, page.savedAt);
   const toggle = button(inInbox ? 'Mark as read' : 'Move to inbox',
     () => void act(() => library.editPage(key, { inbox: inInbox ? 0 : 1 }), () => showSaved(key, tabId)), 'primary');
 
@@ -107,6 +110,7 @@ async function showSaved(key: string, tabId: number | undefined, done = ''): Pro
     problem,
     el('div', { class: 'row spread' },
       button('Open in library', () => void openLibrary({ item: key }), 'quiet'),
+      copy ? el('a', { href: copy, target: '_blank', rel: 'noopener noreferrer' }, 'Look in the Internet Archive') : '',
       confirmButton('Delete page', annotations.length ? 'Delete it and its highlights?' : 'Delete it?', 'Delete',
         () => void act(() => library.deletePage(key), showStart))),
   );
@@ -143,6 +147,34 @@ async function showSiteSwitch(): Promise<void> {
   required('#site').replaceChildren(el('label', { class: 'check' }, box, `Highlighting on ${shown}`), problem);
 }
 
+/** This page is saved under an address that led here. `likely` is false if it has highlights and none were found here. */
+function showMoved(page: PageRecord, likely: boolean, url: string, saveApart: () => Promise<void>, tabId: number | undefined) {
+  const problem = el('div', { role: 'alert', class: 'problem' });
+  const use = button('Use this address', () => void (async () => {
+    use.disabled = true;
+    try {
+      const key = await library.editPage(page.key, { url });
+      await announceChange([page.key, key]);
+      await showSaved(key, tabId, 'Address updated');
+    } catch (error) {
+      use.disabled = false;
+      problem.textContent = explain(error, 'changing the address');
+    }
+  })(), likely ? 'primary' : 'secondary');
+  const apart = button('Save as a separate page', () => void saveApart(), likely ? 'secondary' : 'primary');
+  main.replaceChildren(
+    el('h1', {}, 'Saved under another address'),
+    el('p', {}, `Your library has "${page.title || page.url}" at an address that leads here:`),
+    el('p', { class: 'soft address' }, page.url),
+    el('p', {}, 'If this is the same page, use its new address:'),
+    el('p', { class: 'soft address' }, url),
+    problem,
+    el('div', { class: 'row' }, use, apart),
+    el('div', { class: 'row' }, button('Open in library', () => void openLibrary({ item: page.key }), 'quiet')),
+  );
+  (likely ? use : apart).focus();
+}
+
 async function showStart(): Promise<void> {
   const tab = await currentTab();
   const url = tab?.url ?? '';
@@ -150,7 +182,13 @@ async function showStart(): Promise<void> {
   if (key === null) return showUnsavable();
   if (await library.getPage(key)) return showSaved(key, tab?.id);
   const { privateByDefault } = await library.settings();
-  await showForm({ url: addressToSave(url), title: tab?.title ?? '', description: '', tags: [], collections: [], private: privateByDefault }, null, tab?.id);
+  const saveNew = () => showForm({ url: addressToSave(url), title: tab?.title ?? '', description: '', tags: [], collections: [], private: privateByDefault }, null, tab?.id);
+  const stand = await pageForTab(library, { id: tab?.id, url });
+  if (stand?.as === 'moved') {
+    const likely = stand.sure || !(await library.annotationsFor(stand.page.key)).some((a) => a.quote);
+    return showMoved(stand.page, likely, addressToSave(url), saveNew, tab?.id);
+  }
+  await saveNew();
 }
 
 showSiteSwitch().catch((error: unknown) => {

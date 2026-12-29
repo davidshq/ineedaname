@@ -1,10 +1,12 @@
 import { selectorFor } from '../../src/highlight/find';
-import type { Answer, PageAnswers, PageMessage, TabMessage } from '../../src/highlight/messages';
+import type { Answer, PageAnswers, PageMessage, SavedPage, TabMessage } from '../../src/highlight/messages';
 import { placeOf, readPage } from '../../src/highlight/page-text';
 import { Placing, type Placed } from '../../src/highlight/placing';
 import { squeeze } from '../../src/highlight/squeeze';
 import { PageUi } from '../../src/highlight/ui';
 import { normalizeUrl } from '../../src/url/normalize';
+import { noticeFor } from '../../src/visits/say';
+import type { Look } from '../../src/visits/visits';
 import './style.css';
 
 const NAME = 'ineedaname';
@@ -25,6 +27,13 @@ export default defineContentScript({
     let shownFor: string | null = null;
     /** Goes up with every question about the highlights, so that only the last answer counts. */
     let asking = 0;
+    let saved: SavedPage | null = null;
+    /** The status that the site answered with, and for which page. A script can have changed the address since, and may put it back. */
+    const [entry] = performance.getEntriesByType('navigation');
+    const loaded = entry instanceof PerformanceNavigationTiming ? { key: normalizeUrl(entry.name), status: entry.responseStatus || null } : null;
+    /** What the worker was last told, and whether it has stored it. */
+    let told = '';
+    let telling: Promise<unknown> = Promise.resolve();
 
     const placing = new Placing(
       (next) => {
@@ -32,7 +41,8 @@ export default defineContentScript({
         const ranges = next.flatMap((p) => p.range ?? []);
         if (ranges.length) CSS.highlights.set(NAME, new Highlight(...ranges));
         else CSS.highlights.delete(NAME);
-        if (next.length || ui) onPage().show(next);
+        if (next.length || ui) onPage().show(next, notice());
+        if (next.length) tell();
       },
       (id, selector) => {
         ask({ type: 'place-highlight', address: location.href, id, selector })
@@ -41,9 +51,38 @@ export default defineContentScript({
     );
 
     function onPage(): PageUi {
-      ui ??= new PageUi({ highlight: () => void highlight(), remove, opened: () => void placing.look(true) });
+      ui ??= new PageUi({ highlight: () => void highlight(), remove, opened: () => void placing.look(true), useAddress: () => decide('use-address', 'Address updated.'), notSame: () => decide('not-same-page', 'Its highlights are no longer shown here.') });
       ui.attach();
       return ui;
+    }
+
+    /**
+     * What was found so far. Text that is there more than once is on the page too, but says little about whether another
+     * address has the same page.
+     */
+    function look(): Look {
+      return {
+        status: loaded && shownFor === loaded.key ? loaded.status : null,
+        found: placed.filter((p) => p.state === 'same' || p.state === 'similar' || (p.state === 'tie' && saved?.as !== 'moved')).length,
+        finished: placed.every((p) => p.state !== 'looking'),
+      };
+    }
+
+    const notice = () => {
+      const text = saved && placed.length ? noticeFor({ ...saved, ...look(), total: placed.length }) : null;
+      return text && { ...text, link: text.archive ? saved?.archive ?? null : null };
+    };
+
+    /** Tells the worker what was found, when there is something new to tell. */
+    function tell(): void {
+      if (!saved) return;
+      const now = look();
+      if (!now.found && !now.finished && now.status === null) return;
+      const news = JSON.stringify(now);
+      if (news === told) return;
+      told = news;
+      telling = ask({ type: 'looked', address: location.href, ...now })
+        .catch((error: unknown) => console.debug('Could not store what this visit found', error));
     }
 
     async function ask<T extends PageMessage>(message: T): Promise<PageAnswers[T['type']]> {
@@ -63,18 +102,22 @@ export default defineContentScript({
       if (key !== shownFor) {
         placing.clear();
         ui?.hideBar();
+        saved = null;
       }
       shownFor = key;
       try {
         const answer = await ask({ type: 'page-highlights', address: location.href });
         if (mine !== asking) return;
         blocked = answer.blocked;
+        saved = answer.saved;
+        told = '';
         if (blocked) {
           placing.clear();
           ui?.remove();
           ui = null;
         } else {
           placing.start(answer.highlights);
+          if (!answer.highlights.length) tell();
         }
       } catch (error) {
         // The address may have changed again, and then there is another call. Otherwise the next visit asks again.
@@ -113,6 +156,8 @@ export default defineContentScript({
         if (known) {
           onPage().say('That text is already highlighted.');
         } else {
+          // Whether this belongs to a page saved under another address depends on what was found here.
+          await telling;
           const { savedPage } = await ask({ type: 'add-highlight', address, quote, selector: selectorFor(page, place, quote) });
           onPage().say(savedPage ? 'Highlighted. The page is saved to your inbox.' : 'Highlighted.');
         }
@@ -134,6 +179,16 @@ export default defineContentScript({
         await ask({ type: 'remove-highlight', address: location.href, id });
         ui?.hideBar();
         onPage().say('Highlight removed.');
+      } catch (error) {
+        onPage().complain(messageOf(error));
+      }
+    }
+
+    async function decide(type: 'use-address' | 'not-same-page', done: string): Promise<void> {
+      try {
+        await telling;
+        await ask({ type, address: location.href });
+        onPage().say(done);
       } catch (error) {
         onPage().complain(messageOf(error));
       }

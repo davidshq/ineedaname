@@ -522,6 +522,27 @@ describe('search text', () => {
     expect((await upgraded.loadList()).searchText).toHaveLength(13);
     await expectRightSearchText(upgraded);
   });
+
+  it('is left as it is, with all else, in a library from version 3', async () => {
+    const name = `old-${n++}`;
+    const db = new Dexie(name);
+    db.version(3).stores({ pages: 'key, inbox, savedAt', annotations: 'id, pageKey', collections: 'id', meta: 'name', searchText: 'key' });
+    const data = makeLibrary(20, 100);
+    await db.table('pages').bulkAdd(data.pages);
+    await db.table('annotations').bulkAdd(data.annotations);
+    await db.table('searchText').add({ key: 'as it was', count: 1, text: 'words', collections: [] });
+    const read = (from: Dexie) => Promise.all(['pages', 'annotations', 'collections', 'meta', 'searchText'].map((t) => from.table(t).toArray()));
+    const before = await read(db);
+    db.close();
+    const upgraded = new Library(name);
+    expect(await upgraded.visit('any')).toBeUndefined();
+    upgraded.close();
+    const after = new Dexie(name);
+    await after.open();
+    expect(after.verno).toBe(4);
+    expect(await read(after)).toEqual(before);
+    after.close();
+  });
 });
 
 describe('settings', () => {

@@ -1,9 +1,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
-import type { AnnotationRecord, Snapshot } from '../../src/store/types';
-import { makeLibrary } from '../support/generate';
 import { expect, iconTitle, open, restore, savePage, tabIdFor, test } from './fixtures';
+import { PAGE, drawn, highlight, seeded, select, stored, visit } from './highlighting';
 
-const PAGE = 'https://example.com/article';
 const FIRST = 'The harbour was quiet that morning, and nobody saw the small boat leave.';
 const SECOND = 'Later on the wind rose, and with it came the rain that people still talk about.';
 const BODY = `<h1>Harbour</h1><p id="first">${FIRST}</p><p id="second">${SECOND}</p>`;
@@ -15,25 +13,6 @@ async function serve(context: BrowserContext, body: string | ((path: string) => 
   }));
 }
 
-async function visit(context: BrowserContext, address = PAGE): Promise<Page> {
-  const site = await context.newPage();
-  await site.goto(address);
-  return site;
-}
-
-/** The text of what is drawn, in the order of the page. */
-const drawn = (site: Page) => site.evaluate(() => {
-  const ranges = [...(CSS.highlights.get('ineedaname') ?? [])] as Range[];
-  return ranges.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b)).map((r) => r.toString());
-});
-
-/** Selects an element's text with the mouse, as a user would. */
-const select = (site: Page, selector: string) => site.locator(selector).click({ clickCount: 3 });
-const highlight = async (site: Page, selector: string) => {
-  await select(site, selector);
-  await site.getByRole('button', { name: 'Highlight', exact: true }).click();
-};
-
 /** Has Chrome report one of the extension's shortcuts, as a test cannot press them. */
 async function shortcut(context: BrowserContext, site: Page, command: 'highlight-selection' | 'open-panel') {
   const id = await tabIdFor(context, site.url());
@@ -43,38 +22,6 @@ async function shortcut(context: BrowserContext, site: Page, command: 'highlight
     const event = chrome.commands.onCommand as unknown as { dispatch: (command: string, tab: chrome.tabs.Tab) => void };
     event.dispatch(command, await chrome.tabs.get(id));
   }, [id, command] as const);
-}
-
-interface Seed { quote: string; note?: string; selector?: unknown; url?: string }
-/** A library with highlights as an import leaves them. */
-function seeded(...seeds: Seed[]): Snapshot {
-  const data = makeLibrary(1, 1);
-  const [page] = data.pages;
-  const [annotation] = data.annotations;
-  if (!page || !annotation) throw new Error('empty');
-  const addresses = [...new Set(seeds.map((s) => s.url ?? PAGE))];
-  data.pages = addresses.map((url) => ({ ...page, url, key: url.replace('https://', ''), title: 'Harbour', inbox: 0 }));
-  data.annotations = seeds.map(({ quote, note = '', selector = null, url = PAGE }, i): AnnotationRecord => ({
-    ...annotation, id: `diigo:${i}`, pageKey: url.replace('https://', ''), quote, note, selector, original: { place: i }, createdAt: null, updatedAt: null, source: 'diigo',
-  }));
-  return data;
-}
-
-/** The stored highlights of the page, read in an extension page. */
-async function stored(context: BrowserContext): Promise<AnnotationRecord[]> {
-  const page = await open(context, 'offscreen.html');
-  try {
-    return await page.evaluate(async () => {
-      const request = indexedDB.open('library');
-      const db = await new Promise<IDBDatabase>((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = fail; });
-      const all = db.transaction('annotations').objectStore('annotations').getAll();
-      await new Promise((done) => { all.onsuccess = done; });
-      db.close();
-      return all.result as AnnotationRecord[];
-    });
-  } finally {
-    await page.close();
-  }
 }
 
 test.describe('making highlights', () => {
