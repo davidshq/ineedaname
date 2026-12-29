@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { UserError } from '../errors';
+import type { StoredSelector } from '../highlight/selector';
 import { normalizeUrl } from '../url/normalize';
 import { maxStamp, newDeviceId, nextStamp, type Stamp } from './hlc';
 import { cleanName, cleanTags } from './names';
@@ -15,6 +16,7 @@ import {
   type EnteredFields,
   type LibraryData,
   type NewCollections,
+  type NewHighlight,
   type PageFields,
   type PageRecord,
   type Settings,
@@ -81,6 +83,17 @@ const BLANK_PAGE: PageFields = {
   inbox: 0,
   savedAt: null,
   ...blankPageDetails(),
+};
+
+const BLANK_HIGHLIGHT: Omit<AnnotationFields, 'pageKey' | 'source'> = {
+  quote: '',
+  note: '',
+  color: null,
+  createdAt: null,
+  updatedAt: null,
+  selector: null,
+  original: null,
+  collections: [],
 };
 
 function stampAll<K extends string>(fields: Record<K, unknown>, stamp: Stamp): Record<K, Stamp> {
@@ -233,12 +246,14 @@ export class Library {
   /**
    * Everything not deleted, with the change counter it was read at. Slow and large: loadList is enough unless highlights are needed.
    * `deletedPages` has the keys of the deletion records, which deleting a page leaves and so does changing its address.
+   * `removedHighlights` has the ids of those that the user removed by themselves.
    */
-  async load(): Promise<LibraryData & { change: number; deletedPages: Set<string> }> {
+  async load(): Promise<LibraryData & { change: number; deletedPages: Set<string>; removedHighlights: Set<string> }> {
     const { change, ...all } = await this.snapshot();
     const live = <T extends { deleted: Stamp | null }>(rows: T[]) => rows.filter((r) => r.deleted === null);
     const deletedPages = new Set(all.pages.filter((p) => p.deleted !== null).map((p) => p.key));
-    return { pages: live(all.pages), annotations: live(all.annotations), collections: live(all.collections), change, deletedPages };
+    const removedHighlights = new Set(all.annotations.filter((a) => a.deleted !== null && a.original?.removed).map((a) => a.id));
+    return { pages: live(all.pages), annotations: live(all.annotations), collections: live(all.collections), change, deletedPages, removedHighlights };
   }
 
   /** Everything, deletion records included, as of one moment. */
@@ -341,20 +356,51 @@ export class Library {
     await this.change(async (stamp) => {
       await this.putPages([this.tombstone(key, stamp)], [await this.pages.get(key)]);
       const attached = await this.annotations.where('pageKey').equals(key).toArray();
-      await this.putAnnotations(
-        attached.map((a) => ({
-          ...a,
-          quote: '',
-          note: '',
-          color: null,
-          createdAt: null,
-          updatedAt: null,
-          selector: null,
-          original: null,
-          collections: [],
-          deleted: a.deleted ?? stamp,
-        })),
-      );
+      await this.putAnnotations(attached.map((a) => ({ ...a, ...BLANK_HIGHLIGHT, deleted: a.deleted ?? stamp })));
+    });
+  }
+
+  /**
+   * Adds a highlight, and first saves the page if it is not saved, all or nothing. A page that is saved stays as it is.
+   * The same highlight a second time changes nothing and returns the first.
+   */
+  async addHighlight({ url, title, quote, selector }: NewHighlight): Promise<{ key: string; id: string; savedPage: boolean }> {
+    const key = normalizeUrl(url);
+    if (key === null) throw new CannotSaveError();
+    if (!quote.trim()) throw new UserError('There is no text to highlight.');
+    return this.change(async (stamp) => {
+      const old = await this.pages.get(key);
+      const savedPage = !old || old.deleted !== null;
+      if (savedPage) {
+        const { privateByDefault } = await this.settings();
+        const record = pageFields({ ...BLANK_PAGE, url, title, private: privateByDefault, savedAt: this.now(), inbox: 1 });
+        await this.putPages([{ key, ...record, stamps: stampAll(record, stamp), deleted: null }], [old]);
+      }
+      const wanted = JSON.stringify(selector);
+      const twin = (await this.annotationsFor(key)).find((a) => a.quote === quote && JSON.stringify(a.selector) === wanted);
+      if (twin) return { key, id: twin.id, savedPage };
+      const fields: AnnotationFields = { ...BLANK_HIGHLIGHT, pageKey: key, quote, selector, createdAt: this.now(), source: 'ineedaname' };
+      const id = crypto.randomUUID();
+      await this.putAnnotations([{ id, ...fields, stamps: stampAll(fields, stamp), deleted: null }]);
+      return { key, id, savedPage };
+    });
+  }
+
+  /** Removes one highlight of a page, leaving a deletion record. The page stays. */
+  async removeHighlight(key: string, id: string): Promise<void> {
+    await this.change(async (stamp) => {
+      const old = await this.annotations.get(id);
+      if (!old || old.deleted !== null || old.pageKey !== key) return;
+      await this.putAnnotations([{ ...old, ...BLANK_HIGHLIGHT, original: { removed: true }, deleted: stamp }]);
+    });
+  }
+
+  /** Stores where a highlight is, once it has been found. One that already has a place, in any layout, keeps it. */
+  async setSelector(key: string, id: string, selector: StoredSelector): Promise<void> {
+    await this.change(async (stamp) => {
+      const old = await this.annotations.get(id);
+      if (!old || old.deleted !== null || old.pageKey !== key || old.selector !== null) return;
+      await this.putAnnotations([stamped(old, { selector }, stamp)]);
     });
   }
 
@@ -412,7 +458,16 @@ export class Library {
     });
   }
 
-  async updateSettings(changes: Partial<Settings>): Promise<void> {
+  async blockSite(site: string): Promise<void> {
+    await this.changeBlocked((sites) => [...new Set([...sites, site])].sort());
+  }
+
+  async unblockSites(gone: readonly string[]): Promise<void> {
+    await this.changeBlocked((sites) => sites.filter((s) => !gone.includes(s)));
+  }
+
+  /** The blocked sites have functions of their own, as a list read earlier could undo a change made since. */
+  async updateSettings(changes: Partial<Omit<Settings, 'blockedSites'>>): Promise<void> {
     await this.change(async () => this.writeMeta('settings', { ...(await this.settings()), ...changes }));
   }
 
@@ -539,6 +594,13 @@ export class Library {
       await this.writeMeta('changes', (await this.changeCounter()) + 1);
       if ((await this.unsavedSince()) === null) await this.writeMeta('unsavedSince', this.now());
       return result;
+    });
+  }
+
+  private async changeBlocked(next: (sites: string[]) => string[]): Promise<void> {
+    await this.change(async () => {
+      const settings = await this.settings();
+      await this.writeMeta('settings', { ...settings, blockedSites: next(settings.blockedSites) });
     });
   }
 

@@ -1,11 +1,12 @@
 import { explain } from '../../src/errors';
-import { announceChange } from '../../src/messages';
+import { announceChange, announceSites } from '../../src/messages';
 import { AlreadySavedError, CannotSaveError, Library } from '../../src/store/library';
 import type { EnteredFields, PageRecord } from '../../src/store/types';
 import { button, confirmButton, count, day, el, required } from '../../src/ui/dom';
 import { pageForm } from '../../src/ui/page-form';
 import { addressToSave } from '../../src/url/address';
 import { normalizeUrl } from '../../src/url/normalize';
+import { blockedBy, siteOf } from '../../src/url/site';
 
 const library = new Library();
 const main = required<HTMLElement>('#main');
@@ -113,6 +114,35 @@ async function showSaved(key: string, tabId: number | undefined, done = ''): Pro
   toggle.focus();
 }
 
+/** The switch that turns highlighting off and on for the site, whether or not the page is saved. */
+async function showSiteSwitch(): Promise<void> {
+  const url = (await currentTab())?.url ?? '';
+  const site = siteOf(url);
+  if (site === null) return;
+  // A site can be off because the one above it is. The switch is then for that one.
+  const off = blockedBy(url, (await library.settings()).blockedSites)[0];
+  const shown = off ?? site;
+  const box = el('input', { type: 'checkbox' });
+  const problem = el('div', { role: 'alert', class: 'problem' });
+  box.checked = off === undefined;
+  box.addEventListener('change', () => void (async () => {
+    box.disabled = true;
+    try {
+      const sites = box.checked ? blockedBy(url, (await library.settings()).blockedSites) : [shown];
+      await (box.checked ? library.unblockSites(sites) : library.blockSite(shown));
+      await announceSites(sites);
+      problem.textContent = '';
+    } catch (error) {
+      box.checked = !box.checked;
+      problem.textContent = explain(error, 'saving the setting');
+    } finally {
+      box.disabled = false;
+      box.focus();
+    }
+  })());
+  required('#site').replaceChildren(el('label', { class: 'check' }, box, `Highlighting on ${shown}`), problem);
+}
+
 async function showStart(): Promise<void> {
   const tab = await currentTab();
   const url = tab?.url ?? '';
@@ -123,6 +153,9 @@ async function showStart(): Promise<void> {
   await showForm({ url: addressToSave(url), title: tab?.title ?? '', description: '', tags: [], collections: [], private: privateByDefault }, null, tab?.id);
 }
 
+showSiteSwitch().catch((error: unknown) => {
+  required('#site').replaceChildren(el('p', { role: 'alert', class: 'problem' }, explain(error, 'reading the setting for this site')));
+});
 showStart().catch((error: unknown) => {
   main.replaceChildren(el('p', { role: 'alert', class: 'problem' }, explain(error, 'opening the popup')));
 });

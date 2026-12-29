@@ -28,6 +28,9 @@ function removedList({ removed }: ImportPlan) {
     lines(...removed.map(nameOf)));
 }
 
+const removedLine = ({ counts }: ImportPlan) =>
+  counts.removedHighlights > 0 && `${count(counts.removedHighlights, 'highlight or note', 'highlights and notes')} left out because you removed ${counts.removedHighlights === 1 ? 'it' : 'them'}`;
+
 /** How many known highlights gain each. */
 const gainingHighlights = ({ changedAnnotations }: ImportPlan) => ({
   collections: changedAnnotations.filter((a) => a.changes.collections).length,
@@ -61,7 +64,7 @@ export function importPanel(library: Library, onDone: () => void) {
     const { counts: c } = plan;
     const gaining = gainingHighlights(plan);
     const nothing = changesNothing(plan);
-    const nothingNew = plan.removed.length ? 'There is nothing to add from this file' : 'Everything in this file is already in your library';
+    const nothingNew = plan.removed.length || c.removedHighlights ? 'There is nothing to add from this file' : 'Everything in this file is already in your library';
     status.textContent = '';
     panel.hidden = false;
     panel.replaceChildren(
@@ -77,6 +80,7 @@ export function importPanel(library: Library, onDone: () => void) {
         c.matched > 0 && `${count(c.matched, 'page')} already in your library, ${c.changed.toLocaleString()} of them gaining tags, dates or other details`,
         c.repeats > 0 && `${count(c.repeats, 'entry', 'entries')} repeating a page in the same file, which will be combined`,
         c.toInbox > 0 && `${count(c.toInbox, 'page')} going to your inbox, because the file marks them to read later`,
+        removedLine(plan),
       ),
       skippedList(plan),
       removedList(plan),
@@ -105,6 +109,7 @@ export function importPanel(library: Library, onDone: () => void) {
         `Combined ${count(c.repeats + c.changed, 'entry', 'entries')} with pages already there`,
         note > 0 && `Added a note to ${count(note, 'highlight')} already there`,
         c.toInbox > 0 && `Put ${count(c.toInbox, 'page')} in your inbox`,
+        removedLine(plan),
         `Skipped ${count(plan.skipped.length, 'entry', 'entries')}`,
       ), skippedList(plan), removedList(plan), leftOutList(plan), el('div', { class: 'row' }, el('a', { class: 'button', href: '/library.html' }, 'Open library')));
       await announceChange(null);

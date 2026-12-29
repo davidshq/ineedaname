@@ -21,7 +21,7 @@ describe('backup files', () => {
     if (!first || !second) throw new Error('empty');
     first.title = 'Line\nbreak \u2028 "quotes" \ud83d\udc4d \ud800 caf\u00e9';
     second.deleted = second.stamps.title;
-    data.settings = { privateByDefault: false, autoBackup: false };
+    data.settings = { privateByDefault: false, autoBackup: false, blockedSites: ['example.com'] };
     const opened = await openBackup(await writeBackup(data, AT));
     expect(opened).toEqual({ createdAt: AT, counts: { pages: 299, annotations: 200, collections: 9 }, data });
   });
@@ -68,6 +68,16 @@ describe('backup files', () => {
     const first = lines.map((l) => l.replace('"version":2', '"version":1'));
     expect((await openBackup(await resign(first))).data).toEqual(data);
     expect(await reasonFor(await resign(first.map((l) => l.replace(/"stamps":\{[^}]*\}/, '"stamps":{}'))))).toBe('damaged');
+  });
+
+  it('from before sites could be blocked open with the other settings, and none blocked', async () => {
+    const data = makeLibrary(1);
+    data.settings = { privateByDefault: false, autoBackup: false, blockedSites: [] };
+    const lines = (await text(await writeBackup(data, AT))).trimEnd().split('\n').slice(0, -1);
+    const older = lines.map((l) => l.replace(',"blockedSites":[]', ''));
+    expect(older).not.toEqual(lines);
+    expect((await openBackup(await resign(older))).data).toEqual(data);
+    expect(await reasonFor(await resign(lines.map((l) => l.replace('"blockedSites":[]', '"blockedSites":[1]'))))).toBe('damaged');
   });
 
   it('are refused when made by a newer version, with advice', async () => {

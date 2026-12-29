@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { toBookmarksHtml } from '../backup/bookmarks-html';
+import { openBackup, writeBackup } from '../backup/format';
 import { Library } from '../store/library';
 import { readBookmarks } from './bookmarks';
 import { readConverted, readMemex } from './memex';
@@ -423,6 +424,33 @@ describe('planning and writing', () => {
     expect((await importInto(library, readMemex(MEMEX))).removed).toEqual([]);
     expect(await library.getPage('example.com/b')).toMatchObject({ title: 'Mine', tags: ['m'] });
     expect(await library.annotationsFor('example.com/b')).toHaveLength(2);
+  });
+
+  it('leaves out a highlight that the user removed, also after its page moved and after a restore', async () => {
+    const library = fresh();
+    const source = () => readMemex(memex([{ ...MEMEX.pages[0], annotations: [annotation('1', { spaces: ['Only here'] }), annotation('2')] }]));
+    await importInto(library, readMemex(MEMEX));
+    await library.removeHighlight('example.com/b', 'memex:1');
+    const again = await importInto(library, source());
+    expect(again.counts).toMatchObject({ newAnnotations: 0, removedHighlights: 1 });
+    expect(again.newCollections).toEqual([]);
+    expect((await library.annotationsFor('example.com/b')).map((a) => a.id)).toEqual(['memex:2']);
+
+    await library.editPage('example.com/b', { url: 'https://example.com/moved' });
+    expect((await importInto(library, source())).removed).toMatchObject([{ annotations: 0 }]);
+    const restored = fresh();
+    await restored.replaceAll((await openBackup(await writeBackup(await library.snapshot(), 0))).data, await restored.changeCounter());
+    const moved = readMemex(memex([{ ...MEMEX.pages[0], url: 'https://example.com/moved' }]));
+    expect((await importInto(restored, moved)).counts).toMatchObject({ newAnnotations: 0, removedHighlights: 1 });
+  });
+
+  it('adds a removed highlight again when its page was deleted and saved again', async () => {
+    const library = fresh();
+    await importInto(library, readMemex(MEMEX));
+    await library.removeHighlight('example.com/b', 'memex:1');
+    await library.deletePage('example.com/b');
+    await library.savePage({ url: 'https://example.com/b', title: 'Mine', description: '', tags: [], collections: [], private: true });
+    expect((await importInto(library, readMemex(MEMEX))).counts).toMatchObject({ newAnnotations: 2, removedHighlights: 0 });
   });
 
   it('leaves the inbox alone', async () => {

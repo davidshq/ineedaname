@@ -81,6 +81,7 @@ export function isCollection(v: unknown): v is CollectionRecord {
   );
 }
 
-export function isSettings(v: unknown): v is Settings {
-  return isRow(v) && typeof v.privateByDefault === 'boolean' && typeof v.autoBackup === 'boolean';
+/** Backups made before sites could be turned off have no list of them. */
+export function isSettings(v: unknown): v is Omit<Settings, 'blockedSites'> & Partial<Settings> {
+  return isRow(v) && typeof v.privateByDefault === 'boolean' && typeof v.autoBackup === 'boolean' && (v.blockedSites === undefined || isTexts(v.blockedSites));
 }

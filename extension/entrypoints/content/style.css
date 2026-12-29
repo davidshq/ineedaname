@@ -1,0 +1,5 @@
+/* The same yellow and ink as in the library (src/ui/base.css). Both are set, so that the contrast holds on any page. */
+::highlight(ineedaname) {
+  background-color: #ffe45c;
+  color: #1b2130;
+}

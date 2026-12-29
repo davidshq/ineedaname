@@ -10,3 +10,5 @@ h1 { font-size: 20px; overflow-wrap: anywhere; }
 }
 .actions .row > .primary { flex: 1; }
 .spread { justify-content: space-between; margin: 0 -8px; }
+#site { padding: 8px 16px; background: var(--mist); overflow-wrap: anywhere; }
+#site:empty { display: none; }

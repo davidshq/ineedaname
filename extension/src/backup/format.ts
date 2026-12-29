@@ -160,7 +160,7 @@ export async function openBackup(file: Blob): Promise<OpenedBackup> {
     if (isPage(row?.page)) data.pages.push(row.page);
     else if (isAnnotation(row?.annotation)) data.annotations.push(row.annotation);
     else if (isCollection(row?.collection)) data.collections.push(row.collection);
-    else if (isSettings(row?.settings)) data.settings = row.settings;
+    else if (isSettings(row?.settings)) data.settings = { ...DEFAULT_SETTINGS, ...row.settings };
     else throw damaged();
   }
   const createdAt = Date.parse(String(header.createdAt));

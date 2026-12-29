@@ -1,0 +1,48 @@
+/* In a shadow root, so the page's styles do not apply. The colors are those of src/ui/base.css. */
+:host { all: initial !important; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.ui { color: #1b2130; font: 15px/1.45 system-ui, sans-serif; text-align: left; }
+:focus-visible { outline: 3px solid #2340b5; outline-offset: 2px; }
+
+button {
+  min-height: 36px; padding: 0 12px; border: 1px solid #8791a8; border-radius: 8px; background: #fff;
+  color: inherit; font: inherit; font-weight: 600; cursor: pointer;
+}
+button:hover { background: #e4e9f5; }
+button.primary { background: #2340b5; border-color: #2340b5; color: #fff; }
+button.primary:hover { background: #1a3190; }
+button.quiet, button.danger { border-color: transparent; background: transparent; color: #2340b5; padding: 0 8px; }
+button.danger { color: #a3203a; }
+button.quiet:hover, button.danger:hover { background: #e4e9f5; }
+
+.bar, .message, .tab, .panel {
+  position: fixed; z-index: 2147483647; background: #fff; border: 1px solid #8791a8; border-radius: 10px;
+  box-shadow: 0 6px 18px rgb(27 33 48 / 22%);
+}
+.bar { padding: 5px; }
+.message { right: 16px; bottom: 16px; max-width: min(360px, calc(100vw - 32px)); padding: 10px 14px; }
+.message:not(:has(:not(:empty))) { visibility: hidden; }
+.problem { color: #a3203a; }
+.soft { color: #47506a; font-size: 14px; }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+
+.tab { top: 40%; right: 0; border-right: 0; border-radius: 10px 0 0 10px; padding: 8px 10px; text-align: center; line-height: 1.3; }
+.tab span { display: block; font-size: 13px; }
+.panel { top: 12px; right: 12px; bottom: 12px; width: min(340px, calc(100vw - 24px)); display: flex; flex-direction: column; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #8791a8; }
+h2 { margin: 0; font-size: 17px; line-height: 1.25; }
+ul { margin: 0; padding: 0 14px; list-style: none; overflow-y: auto; overscroll-behavior: contain; flex: 1; }
+/* Entries out of sight are not laid out, as a page can have hundreds of them. */
+li { padding: 12px 0; border-bottom: 1px solid #e4e9f5; content-visibility: auto; contain-intrinsic-size: auto 140px; }
+li > * + * { margin-top: 6px; }
+.quote {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; width: 100%; min-height: 0;
+  padding: 2px 0 2px 10px; border: 0; border-left: 5px solid #ffe45c; border-radius: 0; background: transparent;
+  font-weight: 400; text-align: left; white-space: pre-line; overflow-wrap: anywhere;
+}
+div.quote { border-left-color: #8791a8; }
+.note { white-space: pre-line; overflow-wrap: anywhere; }
+.state { font-size: 14px; font-weight: 600; }
+
+@media print { .ui { display: none; } }

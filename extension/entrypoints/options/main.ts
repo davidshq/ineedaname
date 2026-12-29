@@ -4,19 +4,20 @@ import { KEEP_AUTOMATIC } from '../../src/backup/schedule';
 import { explain } from '../../src/errors';
 import { importPanel } from '../../src/library/import-panel';
 import { restorePanel } from '../../src/library/restore-panel';
-import type { Message } from '../../src/messages';
+import { announceSites, type Message } from '../../src/messages';
 import { Library } from '../../src/store/library';
-import type { Settings } from '../../src/store/types';
 import { backupStatus } from '../../src/ui/backup-status';
-import { button, count, el, required } from '../../src/ui/dom';
+import { button, count, el, newId, required } from '../../src/ui/dom';
+import { siteOf } from '../../src/url/site';
 
 const library = new Library();
 const main = required<HTMLElement>('#main');
 const backup = backupStatus(library);
-const boxes = new Map<keyof Settings, HTMLInputElement>();
+type Switch = 'privateByDefault' | 'autoBackup';
+const boxes = new Map<Switch, HTMLInputElement>();
 const problem = el('div', { role: 'alert', class: 'problem' });
 
-function setting(name: keyof Settings, label: string) {
+function setting(name: Switch, label: string) {
   const box = el('input', { type: 'checkbox' });
   boxes.set(name, box);
   box.addEventListener('change', () => {
@@ -28,8 +29,52 @@ function setting(name: keyof Settings, label: string) {
   return el('label', { class: 'check' }, box, label);
 }
 
+const siteInput = el('input', { id: newId('site'), type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'example.com' });
+const siteProblem = el('div', { role: 'alert', class: 'problem' });
+const siteStatus = el('div', { role: 'status', class: 'soft' });
+const siteList = el('ul', { class: 'sites', 'aria-label': 'Sites where highlighting is off' });
+
+async function changeSites(work: () => Promise<void>, site: string, done: string) {
+  siteProblem.textContent = '';
+  try {
+    await work();
+    await announceSites([site]);
+    await refresh();
+    siteStatus.textContent = done;
+    siteInput.focus();
+  } catch (error) {
+    siteProblem.textContent = explain(error, 'saving the setting');
+  }
+}
+
+const siteForm = el('form', {},
+  el('div', { class: 'field' }, el('label', { for: siteInput.id }, 'Site to turn off'), siteInput),
+  el('button', { type: 'submit' }, 'Add'));
+siteForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const site = siteOf(siteInput.value);
+  siteStatus.textContent = '';
+  if (site === null) {
+    siteInput.setAttribute('aria-invalid', 'true');
+    siteProblem.textContent = 'That is not a site. Enter a name such as example.com, or a web address.';
+    return;
+  }
+  siteInput.removeAttribute('aria-invalid');
+  siteInput.value = '';
+  void changeSites(() => library.blockSite(site), site, `Highlighting is off on ${site}.`);
+});
+
+function showSites(sites: string[]) {
+  siteList.replaceChildren(...sites.map((site) => {
+    const remove = button('Remove', () => void changeSites(() => library.unblockSites([site]), site, `Highlighting is on again on ${site}.`), 'quiet');
+    remove.setAttribute('aria-label', `Remove ${site}`);
+    return el('li', {}, el('span', {}, site), remove);
+  }));
+}
+
 async function refresh() {
   const settings = await library.settings();
+  showSites(settings.blockedSites);
   for (const [name, box] of boxes) box.checked = settings[name];
   await backup.refresh();
 }
@@ -55,6 +100,9 @@ main.append(
   el('header', {}, el('h1', {}, 'Settings'), el('a', { href: '/library.html' }, 'Back to library')),
   problem,
   section('Saving', el('div', {}, setting('privateByDefault', 'Make new saves private'))),
+  section('Highlighting', el('div', {},
+    el('p', {}, 'Highlighting is off on these sites and every site below them, such as mail.example.com for example.com. The extension does not read their pages. You can also turn a site off in the popup while you are on it.'),
+    siteForm, siteProblem, siteStatus, siteList)),
   section('Backup', el('div', {},
     backup.alert,
     setting('autoBackup', 'Back up once a day when something has changed'),
@@ -69,7 +117,7 @@ main.append(
     button('Export bookmarks', () => void exportBookmarks(exported)), exported)),
 );
 browser.runtime.onMessage.addListener((message: Message) => {
-  if (message.type === 'library-changed') void refresh();
+  if (message.type === 'library-changed' || message.type === 'sites-changed') void refresh();
   return false;
 });
 void refresh();

@@ -11,3 +11,7 @@ section > div { display: flex; flex-direction: column; gap: 12px; align-items: f
 .panel ul { margin: 0; padding-left: 20px; }
 .panel details ul { max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
 .backup-status { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sites { width: 100%; margin: 0; padding: 0; list-style: none; }
+.sites li { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--mist-strong); overflow-wrap: anywhere; }
+section form { width: 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+section form .field { flex: 1 1 220px; }

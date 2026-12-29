@@ -1,4 +1,5 @@
 import { explain } from '../errors';
+import { inOrder } from '../highlight/messages';
 import { announceChange } from '../messages';
 import type { Library } from '../store/library';
 import type { AnnotationRecord, CollectionRecord } from '../store/types';
@@ -6,10 +7,6 @@ import { button, confirmButton, count, day, el } from '../ui/dom';
 import { pageForm, type PageForm } from '../ui/page-form';
 import { webAddress } from '../url/address';
 import type { Item } from './search';
-
-/** By date, with undated ones first, and then by place in the imported file. */
-const inOrder = (a: AnnotationRecord, b: AnnotationRecord) =>
-  (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.original?.place ?? 0) - (b.original?.place ?? 0);
 
 /** The pane that shows, edits and deletes the chosen item. */
 export function detailsPane(o: {

@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { makeLibrary } from '../../tests/support/generate';
+import type { StoredSelector } from '../highlight/selector';
 import { AlreadySavedError, CannotSaveError, Library, LibraryChangedError, type ImportChanges } from './library';
 import Dexie from 'dexie';
 import { compareStamps, formatStamp } from './hlc';
-import { DEFAULT_SETTINGS, type PageRecord, type Settings, type Snapshot } from './types';
+import { DEFAULT_SETTINGS, type NewHighlight, type PageRecord, type Settings, type Snapshot } from './types';
 import { blankPageDetails } from './upgrade';
 
 const FIELDS = { url: 'https://example.com/a', title: 'A', description: '', tags: ['one'], collections: [], private: true };
@@ -303,7 +304,7 @@ describe('reading in batches', () => {
 
   it('gives the same as reading at once, deletion records included, wherever the batches end', async () => {
     expect(await readAll(5)).toEqual(await library.snapshot());
-    await library.replaceAll({ ...makeLibrary(12, 30), settings: { privateByDefault: false, autoBackup: false } }, 0);
+    await library.replaceAll({ ...makeLibrary(12, 30), settings: { privateByDefault: false, autoBackup: false, blockedSites: ['example.com'] } }, 0);
     const [first] = (await library.snapshot()).pages;
     await library.deletePage(first?.key ?? '');
     const expected = await library.snapshot();
@@ -528,6 +529,90 @@ describe('settings', () => {
     const stored = { privateByDefault: false } as Settings;
     await library.replaceAll({ pages: [], annotations: [], collections: [], settings: stored }, 0);
     expect(await library.settings()).toEqual({ ...DEFAULT_SETTINGS, privateByDefault: false });
+  });
+});
+
+describe('blocked sites', () => {
+  it('are kept when two are changed at once, and with the other settings', async () => {
+    await library.blockSite('a.example');
+    await Promise.all([library.blockSite('b.example'), library.unblockSites(['a.example']), library.blockSite('c.example'), library.updateSettings({ autoBackup: false })]);
+    await library.blockSite('c.example');
+    expect(await library.settings()).toEqual({ privateByDefault: true, autoBackup: false, blockedSites: ['b.example', 'c.example'] });
+  });
+});
+
+describe('highlights made on a page', () => {
+  const selector = (start: number): StoredSelector => [
+    { type: 'TextQuoteSelector', exact: 'Some words', prefix: 'before ', suffix: ' after' },
+    { type: 'TextPositionSelector', start, end: start + 9 },
+  ];
+  const made = (over: Partial<NewHighlight> = {}): NewHighlight => ({ url: 'https://example.com/a', title: 'Tab title', quote: 'Some words', selector: selector(5), ...over });
+
+  it('save the page to the inbox with the highlight', async () => {
+    await library.updateSettings({ privateByDefault: false });
+    const { key, id, savedPage } = await library.addHighlight(made());
+    expect(savedPage).toBe(true);
+    expect(await page(key)).toMatchObject({ url: 'https://example.com/a', title: 'Tab title', inbox: 1, private: false, savedAt: now });
+    expect(await library.annotationsFor(key)).toMatchObject([{ id, quote: 'Some words', selector: selector(5), createdAt: now, source: 'ineedaname' }]);
+    await expectRightSearchText();
+  });
+
+  it('leave a saved page as it is, also when it is read', async () => {
+    const key = await library.savePage(FIELDS);
+    await library.editPage(key, { inbox: 0 });
+    const before = await page(key);
+    expect((await library.addHighlight(made())).savedPage).toBe(false);
+    expect(await page(key)).toEqual(before);
+    await expectRightSearchText();
+  });
+
+  it('save neither the page nor the highlight when storing one fails', async () => {
+    const before = await library.snapshot();
+    const broken = made({ selector: [...selector(5), () => 0] as unknown as StoredSelector });
+    await expect(library.addHighlight(broken)).rejects.toThrow();
+    await expect(library.addHighlight(made({ url: 'chrome://settings' }))).rejects.toThrow(CannotSaveError);
+    await expect(library.addHighlight(made({ quote: ' ' }))).rejects.toThrow('no text');
+    expect(await library.snapshot()).toEqual(before);
+  });
+
+  it('are made once when asked twice, also at the same moment, but not when the place differs', async () => {
+    const [a, b] = await Promise.all([library.addHighlight(made()), library.addHighlight(made())]);
+    expect(a.id).toBe(b.id);
+    await library.addHighlight(made({ selector: selector(50) }));
+    expect(await library.annotationsFor(a.key)).toHaveLength(2);
+  });
+
+  it('can be removed, which leaves the page and no content', async () => {
+    const { key, id } = await library.addHighlight(made());
+    await library.removeHighlight('example.com/other', id);
+    expect(await library.annotationsFor(key)).toHaveLength(1);
+    await library.removeHighlight(key, id);
+    expect(await library.annotationsFor(key)).toEqual([]);
+    expect(await page(key)).toBeDefined();
+    expect((await library.snapshot()).annotations).toMatchObject([{ id, quote: '', selector: null, original: { removed: true } }]);
+    expect((await library.load()).removedHighlights).toEqual(new Set([id]));
+    await expectRightSearchText();
+  });
+
+  it('are not marked as removed by themselves when their page is deleted', async () => {
+    const { key, id } = await library.addHighlight(made());
+    await library.removeHighlight(key, id);
+    await library.deletePage(key);
+    expect((await library.load()).removedHighlights.size).toBe(0);
+  });
+
+  it('get a place once, without looking edited', async () => {
+    const plain = { pageKey: 'example.com/a', quote: 'q', note: 'n', color: null, createdAt: 1, updatedAt: 2, source: 'diigo', original: null, collections: [] };
+    const key = await library.savePage(FIELDS);
+    const theirs = { quote: 'x', descriptor: {} };
+    await library.applyImport({
+      basedOn: await library.changeCounter(), newPages: [], changedPages: [], changedAnnotations: [], newCollections: [], changedCollections: [],
+      newAnnotations: [{ id: 'none', fields: { ...plain, selector: null } }, { id: 'memex', fields: { ...plain, selector: theirs } }],
+    });
+    for (const id of ['none', 'memex']) for (const at of [1, 2]) await library.setSelector(key, id, selector(at));
+    const found = Object.fromEntries((await library.annotationsFor(key)).map((a) => [a.id, a]));
+    expect(found.none).toMatchObject({ ...plain, selector: selector(1) });
+    expect(found.memex).toMatchObject({ ...plain, selector: theirs });
   });
 });
 

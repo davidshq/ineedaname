@@ -73,6 +73,8 @@ export interface ImportPlan extends ImportChanges {
     /** Pages that are not in the inbox now and will be. */
     toInbox: number;
     newAnnotations: number;
+    /** Highlights left out because the user removed them. */
+    removedHighlights: number;
   };
   skipped: SkippedEntry[];
   /** Entries for pages that the user deleted or moved to another address. */
@@ -84,7 +86,7 @@ type Draft = PageFields & { isNew: boolean };
 
 export function planImport(
   { entries, collections, leftOut }: ImportFile,
-  library: LibraryData & { change: number; deletedPages: ReadonlySet<string> },
+  library: LibraryData & { change: number; deletedPages: ReadonlySet<string>; removedHighlights: ReadonlySet<string> },
   privateByDefault: boolean,
 ): ImportPlan {
   const existing = new Map(library.pages.map((p) => [p.key, p]));
@@ -101,11 +103,13 @@ export function planImport(
     changedAnnotations: [],
     newCollections: [],
     changedCollections: [],
-    counts: { entries: entries.length, newPages: 0, repeats: 0, matched: 0, changed: 0, toInbox: 0, newAnnotations: 0 },
+    counts: { entries: entries.length, newPages: 0, repeats: 0, matched: 0, changed: 0, toInbox: 0, newAnnotations: 0, removedHighlights: 0 },
     skipped: [],
     removed: [],
     leftOut,
   };
+
+  const leftRemoved = new Set<string>();
 
   const collectionId = (rawName: string): string | null => {
     const name = cleanName(rawName);
@@ -141,7 +145,7 @@ export function planImport(
     }
     // Before anything of the entry is used, or its collections would be created.
     if (library.deletedPages.has(key)) {
-      const annotations = entry.annotations.filter((a) => !knownAnnotations.has(a.id)).length;
+      const annotations = entry.annotations.filter((a) => !knownAnnotations.has(a.id) && !library.removedHighlights.has(a.id)).length;
       plan.removed.push({ title: entry.title, url: entry.url, annotations });
       continue;
     }
@@ -169,6 +173,10 @@ export function planImport(
       drafts.set(key, { ...combine(before, incoming, entry.private), isNew });
     }
     for (const { id, ...fields } of entry.annotations) {
+      if (library.removedHighlights.has(id)) {
+        leftRemoved.add(id);
+        continue;
+      }
       const inCollections = [...new Set(collectionIdsOf(fields.collections))];
       const known = knownAnnotations.get(id);
       if (known) {
@@ -200,6 +208,7 @@ export function planImport(
   plan.counts.changed = plan.changedPages.filter((p) => Object.keys(p.changes).some((f) => f !== 'inbox')).length;
   plan.counts.toInbox = [...plan.newPages.map((p) => p.fields), ...plan.changedPages.map((p) => p.changes)].filter((f) => f.inbox === 1).length;
   plan.counts.newAnnotations = plan.newAnnotations.length;
+  plan.counts.removedHighlights = leftRemoved.size;
   return plan;
 }
 

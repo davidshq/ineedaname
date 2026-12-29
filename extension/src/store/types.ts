@@ -1,3 +1,4 @@
+import type { StoredSelector } from '../highlight/selector';
 import type { Stamp } from './hlc';
 
 /** What the user can see and change about a saved page. */
@@ -56,9 +57,10 @@ export interface AnnotationFields {
   source: string;
   /**
    * What its source had and the other fields do not: the markup, when quote or note was converted from HTML, which
-   * must never be rendered, and its place among the highlights of the page.
+   * must never be rendered, and its place among the highlights of the page. In a deletion record, `removed` says that
+   * the user removed this highlight by itself, not with its page, so that an import leaves it out.
    */
-  original: { quote?: string; note?: string; place?: number } | null;
+  original: { quote?: string; note?: string; place?: number; removed?: true } | null;
   /** Ids of collections the highlight itself is in, whether or not its page is. */
   collections: string[];
 }
@@ -81,9 +83,19 @@ export interface CollectionRecord {
 export interface Settings {
   privateByDefault: boolean;
   autoBackup: boolean;
+  /** Sites where highlighting is off (src/url/site.ts). */
+  blockedSites: string[];
 }
 
-export const DEFAULT_SETTINGS: Settings = { privateByDefault: true, autoBackup: true };
+export const DEFAULT_SETTINGS: Settings = { privateByDefault: true, autoBackup: true, blockedSites: [] };
+
+/** A highlight that the user makes on a page, with what is needed to save that page. */
+export interface NewHighlight {
+  url: string;
+  title: string;
+  quote: string;
+  selector: StoredSelector;
+}
 
 export interface LibraryData {
   pages: PageRecord[];

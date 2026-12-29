@@ -1,6 +1,6 @@
 # Extension
 
-Saves web pages to a library kept in your browser. There is no account and no server, and it makes no network
+Saves web pages to a library kept in your browser, and highlights text on them. There is no account and no server, and it makes no network
 requests of its own.
 
 ## Install
@@ -17,10 +17,47 @@ npm run build
 2. Choose **Load unpacked** and pick `extension/.output/chrome-mv3`.
 3. Pin the icon: an outlined ribbon means the page isn't saved, a filled one with a check means it is.
 
+Chrome says that the extension can read and change your data on all websites. It needs that to show your highlights as
+soon as a page opens. You can [turn it off for a site](#turn-highlighting-off-for-a-site).
+
 To update, choose **Back up now** in the library, build again, and press the reload button on the extension's card.
 The first start after an update may take several seconds while the library is brought up to date. **Do not remove the extension to
 update it: removing it deletes the library.** The extension's ID is fixed, so moving this folder and loading it
 again keeps the library.
+
+After installing or updating, reload the tabs that were already open. Highlighting does not work in them until then.
+
+## Highlight
+
+Select text on a page and choose **Highlight**, or press Alt+H. If the page isn't saved yet, it is saved to your inbox.
+Text in fields and editors can't be highlighted.
+
+Your highlights are drawn again when you come back, and so are those imported from Diigo and Memex. A tab at the right
+edge of the page says how many there are. Choose it, or press Alt+Shift+H, to open the panel, which lists them with
+their notes. Choose one there to go to it. Escape closes the panel.
+
+Highlights that are not drawn come first in the panel, with the reason:
+
+- **No longer on this page:** the text is gone or has changed too much. The extension looks for 15 seconds before it says so,
+  because many pages load text late. Opening the panel looks again.
+- **This text is on the page more than once:** nothing says which one was meant. This happens only to imported highlights.
+
+To remove a highlight, click it on the page, or use the panel. All highlights stay in the library until you remove them,
+whether or not they are still on their page.
+
+The shortcuts can be changed at `chrome://extensions/shortcuts`. If one does nothing, another extension may have taken it.
+
+Highlighting does not work in PDFs or inside frames. A site's own scripts can find out which text is highlighted on
+their page, but not your notes or tags.
+
+The first time an imported highlight is found, its place on the page is stored. A visit can therefore change the library,
+and lead to a backup.
+
+### Turn highlighting off for a site
+
+Untick **Highlighting on ...** in the popup, or add the site under **Settings**. This covers every site below it too, such
+as `mail.example.com` for `example.com`. The extension then does not read the site's pages. Your highlights on them stay in
+the library, and saving still works. No site is turned off at first, so do this for your bank and your mail if you want to.
 
 ## Bring in existing bookmarks
 
@@ -40,7 +77,7 @@ Preview images are never loaded, as that would tell the site. The preview names 
 such as saved page text, and it is not imported.
 
 Importing a fuller file later adds the missing details to pages you already have. It also puts back tags and
-collections that you have removed since, if the file has them.
+collections that you have removed since, if the file has them. Highlights that you removed stay removed.
 
 Every import leaves out pages that you deleted, and entries with the old address of a page whose address you changed.
 Their highlights are left out too, even new ones. The preview and the summary list these entries. To bring a deleted
