@@ -178,6 +178,7 @@ refuses newer backups.
 | --- | --- |
 | `npm test` | Type check, lint and unit tests |
 | `npm run e2e` | Builds, then runs the browser tests in throwaway profiles |
+| `npm run e2e:edge` | The same in the Microsoft Edge that is installed, also in throwaway profiles |
 | `npm run dev` | Runs in a separate browser and reloads on change |
 | `npm run diigo-download`, `npm run diigo-convert` | See [Diigo highlights](#diigo-highlights) |
 
@@ -190,8 +191,8 @@ To run `npm test` before every push, turn on the hook once in each clone, from t
 `git config core.hooksPath .githooks`. It checks the files as they are now, committed or not.
 
 The browser tests with a full-size library run last, one at a time, and only if the others pass. Close other heavy
-programs first, as one of them measures speed. To run only the others, which take under a minute, use
-`npm run e2e -- --project=quick`. A new test with a full-size library needs `full-size` in its name.
+programs first, as one of them measures speed. To run only the others, which take about a minute, use
+`npm run e2e -- --project=quick`. `e2e:edge` takes the same options. A new test with a full-size library needs `full-size` in its name.
 
 Browser tests need Playwright's Chromium: `npx --no-install playwright install chromium`.
 

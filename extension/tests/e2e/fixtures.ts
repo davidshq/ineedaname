@@ -35,7 +35,8 @@ function keepDownloadsInside({ dir, downloads }: Profile) {
 export async function launch(profile: Profile, build = BUILD): Promise<BrowserContext> {
   keepDownloadsInside(profile);
   const context = await chromium.launchPersistentContext(profile.dir, {
-    channel: 'chromium',
+    // Set by `npm run e2e:edge`. Playwright refuses names it does not know.
+    channel: process.env.E2E_BROWSER ?? 'chromium',
     headless: true,
     args: [`--disable-extensions-except=${build}`, `--load-extension=${build}`],
   });

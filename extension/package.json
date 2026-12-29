@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "unit": "vitest run",
     "e2e": "wxt build --mode e2e && playwright test",
+    "e2e:edge": "E2E_BROWSER=msedge npm run e2e --",
     "diigo-download": "node --env-file=../.env tools/diigo-download.ts",
     "diigo-convert": "node tools/diigo-convert.ts",
     "test": "npm run typecheck && npm run lint && npm run unit"
