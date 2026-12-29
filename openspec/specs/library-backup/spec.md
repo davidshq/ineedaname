@@ -120,6 +120,10 @@ The system SHALL restore backups made by earlier versions of the extension, leav
 - **WHEN** a backup made before nesting and publication details existed is restored
 - **THEN** all of its pages, highlights, and collections are restored, with every collection at the top level
 
+#### Scenario: Backup from before blocked sites
+- **WHEN** a backup made before sites could be turned off is restored
+- **THEN** it is not called damaged, its other settings are restored, and no site is turned off
+
 ### Requirement: Backups do not get in the way
 Making a backup of 60,000 items and 250,000 highlights MUST NOT stop an open extension page from responding for more than 100 milliseconds.
 

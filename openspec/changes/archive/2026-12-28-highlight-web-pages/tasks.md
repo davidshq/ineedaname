@@ -17,7 +17,7 @@
 - [x] 3.1 Add the content script and the worker's messages for it, with checks of shape, sender, and address; verify with unit tests that malformed messages and messages not meant for pages are refused, and with a browser test that a blocked site gets no highlights and offers nothing
 - [x] 3.2 Draw a page's highlights, with the repeated search, the time limits, address changes, and updates from the library; verify each scenario of "Draw highlights on return" and "Never draw a highlight in the wrong place" with browser tests
 - [x] 3.3 Store the position of imported highlights once found; verify both scenarios with browser tests, and that a second visit changes nothing in the library
-- [ ] 3.4 Add the bar for selected text, the shortcut, and saving the page with the highlight; verify each scenario of "Highlight selected text", "Highlight by keyboard" and "Highlighting saves the page" with browser tests, or, where the browser under test cannot press an extension shortcut, by calling its handler and once by hand
+- [x] 3.4 Add the bar for selected text, the shortcut, and saving the page with the highlight; verify each scenario of "Highlight selected text", "Highlight by keyboard" and "Highlighting saves the page" with browser tests, or, where the browser under test cannot press an extension shortcut, by calling its handler and once by hand
 - [x] 3.5 Add removing a highlight by clicking it; verify with browser tests that it asks first, that the library follows, and that highlighted links still work
 - [x] 3.6 Add the panel, with the state of each highlight, jump, remove, and its shortcut; verify each scenario of "Panel on the page", "Account for highlights that are not drawn" and "Remove a highlight" with browser tests, by keyboard, with 500 highlights, and on a page with styles of its own that would break it, and check its contrast
 - [x] 3.7 Verify "Pages stay responsive" and "Visits stay private" with browser tests, and confirm that the first fails when the work is not split up
@@ -30,6 +30,6 @@
 
 ## 5. Going live
 
-- [ ] 5.1 With the user, and a restored copy of the library in a separate profile, open about 20 real pages; verify by eye that no highlight is in a wrong place, and record in design.md how many were drawn, missing, and tied, with no addresses or text
-- [ ] 5.2 With the user, back up, install the build in their everyday profile, make a highlight, return to it, and remove it; verify that a new backup holds the library as before, apart from that and from positions stored on the pages visited
-- [ ] 5.3 Run `npm test` and `npm run e2e`, and verify that all pass and that no file to be committed holds anything from `imports/` or a secret
+- [x] 5.1 With the user, and a restored copy of the library in a separate profile, open about 20 real pages; verify by eye that no highlight is in a wrong place, and record in design.md how many were drawn, missing, and tied, with no addresses or text
+- [x] 5.2 With the user, back up, install the build in their everyday profile, make a highlight, return to it, and remove it; verify that a new backup holds the library as before, apart from that and from positions stored on the pages visited
+- [x] 5.3 Run `npm test` and `npm run e2e`, and verify that all pass and that no file to be committed holds anything from `imports/` or a secret

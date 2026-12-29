@@ -144,3 +144,14 @@ An import from any file MUST leave out pages that the user deleted from the libr
 #### Scenario: Moved page
 - **WHEN** the user changed a page's address and imports a file that has the old address
 - **THEN** no second item is created, and the entry is listed as left out
+
+### Requirement: Removed highlights stay removed
+An import from any file MUST leave out highlights that the user removed one by one from a page that is still in the library. The preview and the final summary SHALL say how many. Highlights that were deleted together with their page SHALL be added again once the user has saved that page again.
+
+#### Scenario: Removed highlight
+- **WHEN** the user removes an imported highlight and imports the same file again
+- **THEN** the highlight stays removed, and the preview counts it as left out
+
+#### Scenario: Page deleted and saved again
+- **WHEN** the user deletes a page with imported highlights, saves it again, and imports the same file
+- **THEN** its highlights are added again

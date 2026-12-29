@@ -95,6 +95,23 @@ The library was chosen after reading the Hypothesis client, which uses it but ha
 - [Sites that redraw their text after 15 seconds lose their drawn highlights] -> They return when the panel is opened or the page reloaded.
 - [Tabs that were open before an update have no working script] -> They need a reload, as the README says.
 
+## Trial on Real Pages
+
+Run 2026-12-28 with the production build and a restored copy of the full library, on 17 live public pages, one per site, with 170 imported highlights. At the user's request the agent did the checking: every drawn text was compared with the stored one, the missing ones were searched for separately, and some pages were looked at in screenshots.
+
+| Highlights | Number |
+| --- | --- |
+| Drawn, same text | 91 |
+| Drawn, changed text | 20 |
+| On the page more than once, not drawn | 5 |
+| Missing | 54 |
+
+- **None was drawn on a wrong passage.** Of the 20 on changed text, a few start or end some characters off, and so take in a bit of the text beside them.
+- **One of the 54 was called missing though its words are there.** Its stored text has 19 characters and ends in a "#" that the page no longer shows, and text that short must be the same.
+- **Whether text is there more than once can depend on the width of the window.** Four headings were drawn at 1280 pixels and not at 1400, where the page also shows a table of contents.
+- **Of 36 pages tried, 8 did not load, and 11 now lead to another address,** some to the same article and some to something else. The highlights saved under the old address are not shown there, and nothing says so. These pages are not in the table.
+- **The shortcut worked** with key events sent to a browser window on a virtual screen, not with a physical keyboard. The new highlight was drawn again after a reload, and was removed by clicking it.
+
 ## Migration Plan
 
 Nothing in the database changes shape. Back up, build, and reload the extension, as for any update. Going back to the version before is possible: it keeps the new setting and the selectors without using them. It would import removed highlights again.
